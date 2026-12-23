@@ -75,8 +75,14 @@ service cloud.firestore {
       allow write: if isPlatformAdmin();
     }
 
-    // --- Custom Domains mapping collection (future-proof) ---
+    // --- Custom Domains mapping collection ---
     match /domains/{host} {
+      allow read: if true;
+      allow write: if isPlatformAdmin();
+    }
+
+    // --- Platform global config (base domain, DNS instructions) ---
+    match /platform_config/{docId} {
       allow read: if true;
       allow write: if isPlatformAdmin();
     }

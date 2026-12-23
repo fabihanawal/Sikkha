@@ -45,11 +45,35 @@ export function saveLocalInstitutions(institutions: Institution[]): void {
 }
 
 /**
+ * Normalize a user-entered domain or hostname into a clean lowercase host.
+ */
+export function normalizeHost(input: string): string {
+  return input
+    .toLowerCase()
+    .trim()
+    .replace(/^https?:\/\//, '')
+    .split('/')[0]
+    .split('?')[0]
+    .split('#')[0]
+    .split(':')[0]
+    .replace(/^\.+|\.+$/g, '');
+}
+
+export function normalizeSubdomain(input: string): string {
+  return input
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/**
  * Host-to-institution lookup function that reads domains/{host}
- * so custom domains can be used seamlessly later.
+ * so custom domains & subdomains can be used seamlessly.
  */
 export async function lookupInstitutionByHost(host: string): Promise<string | null> {
-  const cleanHost = host.toLowerCase().split(':')[0]; // remove port if present
+  const cleanHost = normalizeHost(host);
 
   if (isFirebaseConfigured && db) {
     const path = `domains/${cleanHost}`;
@@ -57,8 +81,10 @@ export async function lookupInstitutionByHost(host: string): Promise<string | nu
       const snap = await getDoc(doc(db, 'domains', cleanHost));
       if (snap.exists()) {
         const data = snap.data();
+        if (data.status === 'disabled') return null;
         return data.institutionId || null;
       }
+      return null;
     } catch (err) {
       handleFirestoreError(err, OperationType.GET, path);
     }
@@ -66,8 +92,46 @@ export async function lookupInstitutionByHost(host: string): Promise<string | nu
 
   // Check demo mapping for localhost / preview subdomains
   const institutions = getLocalInstitutions();
-  const matched = institutions.find(i => i.slug === cleanHost || cleanHost.includes(i.slug));
+  const matched = institutions.find(
+    i => (i.custom_domain && normalizeHost(i.custom_domain) === cleanHost) ||
+      (i.subdomain && cleanHost.startsWith(`${i.subdomain}.`)) ||
+      i.slug === cleanHost
+  );
   return matched ? matched.id : null;
+}
+
+/**
+ * Resolve a custom domain or subdomain hostname to the mapped institution slug.
+ * Skips localhost/IP/AI Studio preview hosts unless explicitly mapped in Firestore.
+ */
+export async function resolveHostSlug(host: string): Promise<string | null> {
+  const cleanHost = normalizeHost(host);
+  if (!cleanHost || cleanHost === 'localhost' || cleanHost === '127.0.0.1' || cleanHost.endsWith('.run.app')) {
+    return null;
+  }
+
+  if (isFirebaseConfigured && db) {
+    try {
+      const snap = await getDoc(doc(db, 'domains', cleanHost));
+      if (snap.exists()) {
+        const data = snap.data();
+        if (data.status !== 'disabled' && data.slug) {
+          return String(data.slug);
+        }
+      }
+    } catch (err) {
+      console.warn('Host slug resolution skipped:', err);
+    }
+    return null;
+  }
+
+  const localInst = getLocalInstitutions().find(
+    i => i.domain_status !== 'disabled' && (
+      (i.custom_domain && normalizeHost(i.custom_domain) === cleanHost) ||
+      (i.subdomain && cleanHost.startsWith(`${i.subdomain}.`))
+    )
+  );
+  return localInst?.slug || null;
 }
 
 /**

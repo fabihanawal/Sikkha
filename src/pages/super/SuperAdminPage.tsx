@@ -10,7 +10,11 @@ import {
   seedDemoDataToFirestore,
   getMembers,
   saveMember,
-  deleteMember
+  deleteMember,
+  getDefaultPlatformConfig,
+  getPlatformConfig,
+  savePlatformConfig,
+  saveInstitutionDomains
 } from '../../lib/data-service';
 import {
   Institution,
@@ -19,7 +23,8 @@ import {
   InstitutionStatus,
   InstitutionType,
   Member,
-  MemberRole
+  MemberRole,
+  PlatformConfig
 } from '../../types';
 import { EDUCATION_BOARDS, INSTITUTION_TYPES } from '../../data/education-boards';
 import {
@@ -31,7 +36,9 @@ import {
   getDistrictNameBn,
   useGeoUnions
 } from '../../lib/geo';
+import { normalizeHost, normalizeSubdomain } from '../../lib/tenant';
 import { InstitutionLogo } from '../../components/common/InstitutionLogo';
+import { DomainManagerModal } from '../../components/super/DomainManagerModal';
 import {
   ShieldCheck,
   Plus,
@@ -48,7 +55,10 @@ import {
   UserPlus,
   Trash2,
   CheckCircle2,
-  XCircle
+  XCircle,
+  Globe,
+  Copy,
+  Check
 } from 'lucide-react';
 
 const ROLE_LABELS: Record<MemberRole, string> = {
@@ -69,6 +79,11 @@ export const SuperAdminPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [showCreate, setShowCreate] = useState(false);
   const [moduleModal, setModuleModal] = useState<Institution | null>(null);
+  const [domainModalInst, setDomainModalInst] = useState<Institution | null>(null);
+  const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(getDefaultPlatformConfig);
+  const [showDomainConfig, setShowDomainConfig] = useState(false);
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Per-institution admin team manager state
   const [adminModalInst, setAdminModalInst] = useState<Institution | null>(null);
@@ -83,6 +98,8 @@ export const SuperAdminPage: React.FC = () => {
   const [nameBn, setNameBn] = useState('');
   const [nameEn, setNameEn] = useState('');
   const [slug, setSlug] = useState('');
+  const [newSubdomain, setNewSubdomain] = useState('');
+  const [newCustomDomain, setNewCustomDomain] = useState('');
   const [type, setType] = useState<InstitutionType>('school');
   const [board, setBoard] = useState('rajshahi');
   const [eiin, setEiin] = useState('');
@@ -114,8 +131,42 @@ export const SuperAdminPage: React.FC = () => {
   useEffect(() => {
     if (canAccess) {
       load();
+      getPlatformConfig().then(setPlatformConfig);
     }
   }, [canAccess]);
+
+  const handleSavePlatformConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingConfig(true);
+    try {
+      const saved = await savePlatformConfig(platformConfig);
+      setPlatformConfig(saved);
+      setShowDomainConfig(false);
+      showToast('প্ল্যাটফর্মের মূল ডোমেইন সেটিংস সংরক্ষিত হয়েছে', 'success');
+    } catch {
+      showToast('ডোমেইন সেটিংস সংরক্ষণে সমস্যা হয়েছে', 'error');
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleCopyInstLink = async (inst: Institution) => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const liveUrl = `${origin}/${inst.slug}`;
+    const displayUrl = inst.custom_domain && inst.domain_status === 'active'
+      ? `https://${normalizeHost(inst.custom_domain)}`
+      : inst.subdomain && inst.domain_status === 'active'
+        ? `https://${normalizeSubdomain(inst.subdomain)}.${platformConfig.base_domain}`
+        : liveUrl;
+    try {
+      await navigator.clipboard.writeText(displayUrl);
+      setCopiedId(inst.id);
+      showToast(`লিংক কপি হয়েছে: ${displayUrl}`, 'success');
+      setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      showToast('কপি করা যায়নি', 'error');
+    }
+  };
 
   const handleSeedDemo = async () => {
     setSeeding(true);
@@ -241,9 +292,13 @@ export const SuperAdminPage: React.FC = () => {
         getDivisionNameBn(division)
       ].filter(Boolean).join(', ');
 
-      await createInstitution(
+      const cleanSlug = slug.toLowerCase().trim();
+      const chosenSubdomain = normalizeSubdomain(newSubdomain || cleanSlug);
+      const chosenCustomDomain = newCustomDomain.trim() ? normalizeHost(newCustomDomain) : '';
+
+      const created = await createInstitution(
         {
-          slug: slug.toLowerCase().trim(),
+          slug: cleanSlug,
           name_bn: nameBn.trim(),
           name_en: nameEn.trim(),
           type,
@@ -251,13 +306,16 @@ export const SuperAdminPage: React.FC = () => {
           eiin: eiin.trim(),
           division,
           district,
-          upazila: selectedUpazilaObj?.name_bn || upazila.trim() || undefined,
-          union: unionName.trim() || undefined,
+          upazila: selectedUpazilaObj?.name_bn || upazila.trim() || '',
+          union: unionName.trim() || '',
           address: computedAddress,
           phone: phone.trim() || '01700000000',
           email: principalEmail.toLowerCase().trim(),
           status: 'active',
           plan: 'standard',
+          subdomain: chosenSubdomain,
+          custom_domain: chosenCustomDomain,
+          domain_status: 'pending',
           theme: {
             brand: '#0a5c9e',
             accent: '#1ea0e6',
@@ -280,11 +338,28 @@ export const SuperAdminPage: React.FC = () => {
         principalName.trim() || 'প্রতিষ্ঠান প্রধান (Principal)',
         extraAdmins.filter(a => a.email.trim())
       );
-      showToast('নতুন প্রতিষ্ঠান ও আলাদা অ্যাডমিন সফলভাবে যুক্ত হয়েছে', 'success');
+
+      // Register subdomain/custom domain mapping in domains/{host}
+      try {
+        await saveInstitutionDomains({
+          institutionId: created.id,
+          slug: created.slug,
+          subdomain: chosenSubdomain,
+          customDomain: chosenCustomDomain,
+          status: 'pending',
+          baseDomain: platformConfig.base_domain
+        });
+      } catch (domErr) {
+        console.warn('Domain mapping warning:', domErr);
+      }
+
+      showToast('নতুন প্রতিষ্ঠান, অ্যাডমিন ও সাবডোমেইন সফলভাবে তৈরি হয়েছে', 'success');
       setShowCreate(false);
       setNameBn('');
       setNameEn('');
       setSlug('');
+      setNewSubdomain('');
+      setNewCustomDomain('');
       setEiin('');
       setUpazila('');
       setUnionName('');
@@ -495,6 +570,14 @@ export const SuperAdminPage: React.FC = () => {
             </select>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setShowDomainConfig(v => !v)}
+              className="inline-flex items-center gap-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-semibold px-3.5 py-2 rounded-lg"
+            >
+              <Globe className="w-4 h-4 text-[#0a5c9e]" />
+              বেস ডোমেইন ({platformConfig.base_domain})
+            </button>
             {isFirebaseConfigured && (
               <button
                 type="button"
@@ -514,6 +597,58 @@ export const SuperAdminPage: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {/* Platform Base Domain Settings Panel */}
+        {showDomainConfig && (
+          <form onSubmit={handleSavePlatformConfig} className="bg-white rounded-xl border border-sky-200 p-5 space-y-3 text-xs shadow-sm">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-bold text-[#0a5c9e] flex items-center gap-1.5">
+                  <Globe className="w-4 h-4" /> প্ল্যাটফর্ম সাবডোমেইন ও DNS সেটিংস
+                </h2>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  যে সকল প্রতিষ্ঠানের নিজস্ব ডোমেইন নেই, তাদের জন্য স্বয়ংক্রিয়ভাবে <code className="font-mono">{'<subdomain>.'}{platformConfig.base_domain}</code> তৈরি হবে।
+                </p>
+              </div>
+              <button type="button" onClick={() => setShowDomainConfig(false)}><X className="w-4 h-4 text-slate-400" /></button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-700">মূল বেস ডোমেইন</span>
+                <input
+                  value={platformConfig.base_domain}
+                  onChange={e => setPlatformConfig({ ...platformConfig, base_domain: e.target.value })}
+                  placeholder="shikkhasetu.bd"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-700">CNAME Target (Vercel)</span>
+                <input
+                  value={platformConfig.cname_target}
+                  onChange={e => setPlatformConfig({ ...platformConfig, cname_target: e.target.value })}
+                  placeholder="cname.vercel-dns.com"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-700">A Record IP</span>
+                <input
+                  value={platformConfig.a_record_ip}
+                  onChange={e => setPlatformConfig({ ...platformConfig, a_record_ip: e.target.value })}
+                  placeholder="76.76.21.21"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
+                />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowDomainConfig(false)} className="px-3 py-1.5 border border-slate-300 rounded-lg">বাতিল</button>
+              <button type="submit" disabled={savingConfig} className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-[#0a5c9e] text-white rounded-lg font-semibold">
+                <Save className="w-3.5 h-3.5" /> {savingConfig ? 'সংরক্ষণ হচ্ছে...' : 'সংরক্ষণ করুন'}
+              </button>
+            </div>
+          </form>
+        )}
 
         {/* Create Institution Wizard */}
         {showCreate && (
@@ -559,6 +694,38 @@ export const SuperAdminPage: React.FC = () => {
                 <span className="font-semibold text-slate-700">EIIN নম্বর</span>
                 <input value={eiin} onChange={e => setEiin(e.target.value)} placeholder="123456" className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono" />
               </label>
+            </div>
+
+            {/* Domain / Subdomain Assignment */}
+            <div className="bg-emerald-50/60 border border-emerald-200 rounded-lg p-4 space-y-3">
+              <h3 className="font-bold text-emerald-900 flex items-center gap-1.5">
+                <Globe className="w-4 h-4" /> ডোমেইন / সাবডোমেইন বরাদ্দ
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <label className="space-y-1">
+                  <span className="font-medium text-slate-700">সাবডোমেইন (নিজস্ব ডোমেইন না থাকলে)</span>
+                  <div className="flex items-stretch">
+                    <input
+                      value={newSubdomain || slug}
+                      onChange={e => setNewSubdomain(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+                      placeholder="adarsha-high-school"
+                      className="flex-1 min-w-0 px-3 py-2 bg-white border border-slate-300 rounded-l-lg font-mono"
+                    />
+                    <span className="inline-flex items-center px-2.5 bg-slate-100 border border-l-0 border-slate-300 rounded-r-lg text-slate-600 font-mono text-[11px]">
+                      .{platformConfig.base_domain}
+                    </span>
+                  </div>
+                </label>
+                <label className="space-y-1">
+                  <span className="font-medium text-slate-700">কাস্টম ডোমেইন (ঐচ্ছিক)</span>
+                  <input
+                    value={newCustomDomain}
+                    onChange={e => setNewCustomDomain(e.target.value)}
+                    placeholder="যেমন: adarshahighschool.edu.bd"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg font-mono"
+                  />
+                </label>
+              </div>
             </div>
 
             {/* Cascading Location */}
@@ -873,13 +1040,27 @@ export const SuperAdminPage: React.FC = () => {
           </div>
         )}
 
+        {/* Per-Institution Domain / Subdomain Manager Modal */}
+        {domainModalInst && (
+          <DomainManagerModal
+            institution={domainModalInst}
+            platformConfig={platformConfig}
+            onClose={() => setDomainModalInst(null)}
+            onSaved={(updated) => {
+              setDomainModalInst(prev => prev ? { ...prev, ...updated } : null);
+              setInstitutions(prev => prev.map(i => i.id === domainModalInst.id ? { ...i, ...updated } : i));
+            }}
+            showToast={showToast}
+          />
+        )}
+
         {/* Institutions Table */}
         <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
               <tr>
                 <th className="p-3.5 font-semibold">প্রতিষ্ঠান ও অবস্থান</th>
-                <th className="p-3.5 font-semibold">স্লাগ</th>
+                <th className="p-3.5 font-semibold">ডোমেইন / লিংক</th>
                 <th className="p-3.5 font-semibold">প্ল্যান</th>
                 <th className="p-3.5 font-semibold">অবস্থা</th>
                 <th className="p-3.5 font-semibold text-right">পদক্ষেপ</th>
@@ -905,6 +1086,16 @@ export const SuperAdminPage: React.FC = () => {
                   getDistrictNameBn(inst.district, inst.division)
                 ].filter(Boolean).join(', ');
 
+                const assignedDomain = inst.custom_domain
+                  ? inst.custom_domain
+                  : `${inst.subdomain || inst.slug}.${platformConfig.base_domain}`;
+                const isCustom = Boolean(inst.custom_domain);
+                const statusBadge = inst.domain_status === 'active'
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : inst.domain_status === 'disabled'
+                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : 'bg-amber-50 text-amber-700 border-amber-200';
+
                 return (
                   <tr key={inst.id} className="hover:bg-slate-50/70">
                     <td className="p-3.5 flex items-center gap-2.5">
@@ -916,7 +1107,27 @@ export const SuperAdminPage: React.FC = () => {
                         </p>
                       </div>
                     </td>
-                    <td className="p-3.5 font-mono text-slate-600">/{inst.slug}</td>
+                    <td className="p-3.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-[11px] text-slate-800 font-medium truncate max-w-[180px]" title={assignedDomain}>
+                          {assignedDomain}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyInstLink(inst)}
+                          className="p-1 rounded hover:bg-slate-200 text-slate-500 hover:text-slate-800 shrink-0"
+                          title="লিংক কপি করুন"
+                        >
+                          {copiedId === inst.id ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1.5 mt-1">
+                        <span className={`inline-block text-[10px] px-1.5 py-0.2 rounded border font-semibold ${statusBadge}`}>
+                          {isCustom ? 'Custom' : 'Subdomain'} · {inst.domain_status || 'pending'}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-400">/{inst.slug}</span>
+                      </div>
+                    </td>
                     <td className="p-3.5">
                       <select
                         value={inst.plan}
@@ -940,6 +1151,12 @@ export const SuperAdminPage: React.FC = () => {
                       </select>
                     </td>
                     <td className="p-3.5 text-right space-x-1.5 whitespace-nowrap">
+                      <button
+                        onClick={() => setDomainModalInst(inst)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded hover:bg-emerald-100 font-semibold"
+                      >
+                        <Globe className="w-3.5 h-3.5" /> ডোমেইন
+                      </button>
                       <button
                         onClick={() => openAdminModal(inst)}
                         className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded hover:bg-indigo-100 font-semibold"

@@ -31,7 +31,9 @@ import {
   Member,
   CustomPage,
   MenuItem,
-  AuditLog
+  AuditLog,
+  DomainMapping,
+  PlatformConfig
 } from '../types';
 import {
   DEMO_INSTITUTIONS,
@@ -54,7 +56,9 @@ import {
   getLocalInstitutions,
   saveLocalInstitutions,
   isUnseededDemoInstitution,
-  clearUnseededDemoInstitution
+  clearUnseededDemoInstitution,
+  normalizeHost,
+  normalizeSubdomain
 } from './tenant';
 
 // Local storage key builder for institution subcollections in demo mode
@@ -1345,4 +1349,211 @@ export async function seedDemoDataToFirestore(): Promise<void> {
 
   clearUnseededDemoInstitution();
 }
+
+// --- Platform Config & Domain / Subdomain Management ---
+
+const PLATFORM_CONFIG_KEY = 'shikkhasetu_platform_config';
+
+export function getDefaultPlatformConfig(): PlatformConfig {
+  const host = typeof window !== 'undefined' ? normalizeHost(window.location.hostname) : '';
+  const defaultBase = host && host !== 'localhost' && host !== '127.0.0.1' && !host.endsWith('.run.app')
+    ? host
+    : 'shikkhasetu.bd';
+  return {
+    base_domain: defaultBase,
+    cname_target: 'cname.vercel-dns.com',
+    a_record_ip: '76.76.21.21'
+  };
+}
+
+export async function getPlatformConfig(): Promise<PlatformConfig> {
+  const fallback = getDefaultPlatformConfig();
+  if (isFirebaseConfigured && db) {
+    try {
+      const snap = await getDoc(doc(db, 'platform_config', 'default'));
+      if (snap.exists()) {
+        const data = snap.data() as Partial<PlatformConfig>;
+        return {
+          base_domain: data.base_domain ? normalizeHost(data.base_domain) : fallback.base_domain,
+          cname_target: data.cname_target || fallback.cname_target,
+          a_record_ip: data.a_record_ip || fallback.a_record_ip
+        };
+      }
+    } catch (err) {
+      console.warn('Could not fetch platform_config:', err);
+    }
+  }
+  try {
+    const raw = localStorage.getItem(PLATFORM_CONFIG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PlatformConfig>;
+      return {
+        base_domain: parsed.base_domain ? normalizeHost(parsed.base_domain) : fallback.base_domain,
+        cname_target: parsed.cname_target || fallback.cname_target,
+        a_record_ip: parsed.a_record_ip || fallback.a_record_ip
+      };
+    }
+  } catch {
+    // Ignore localStorage parse errors
+  }
+  return fallback;
+}
+
+export async function savePlatformConfig(config: PlatformConfig): Promise<PlatformConfig> {
+  const clean: PlatformConfig = {
+    base_domain: normalizeHost(config.base_domain) || 'shikkhasetu.bd',
+    cname_target: normalizeHost(config.cname_target) || 'cname.vercel-dns.com',
+    a_record_ip: config.a_record_ip.trim() || '76.76.21.21'
+  };
+
+  if (isFirebaseConfigured && db) {
+    const path = 'platform_config/default';
+    try {
+      await setDoc(doc(db, 'platform_config', 'default'), stripUndefined({
+        ...clean,
+        updated_at: serverTimestamp()
+      }), { merge: true });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, path);
+    }
+  }
+
+  try {
+    localStorage.setItem(PLATFORM_CONFIG_KEY, JSON.stringify(clean));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return clean;
+}
+
+export interface SaveDomainInput {
+  institutionId: string;
+  slug: string;
+  oldSubdomain?: string;
+  oldCustomDomain?: string;
+  subdomain: string;
+  customDomain: string;
+  status: 'pending' | 'active' | 'disabled';
+  baseDomain: string;
+}
+
+export async function saveInstitutionDomains(input: SaveDomainInput): Promise<{
+  subdomain: string;
+  custom_domain: string;
+  domain_status: 'pending' | 'active' | 'disabled';
+}> {
+  const cleanBase = normalizeHost(input.baseDomain) || 'shikkhasetu.bd';
+  const cleanSub = normalizeSubdomain(input.subdomain || input.slug);
+  const cleanCustom = input.customDomain ? normalizeHost(input.customDomain) : '';
+  const oldSub = input.oldSubdomain ? normalizeSubdomain(input.oldSubdomain) : '';
+  const oldCustom = input.oldCustomDomain ? normalizeHost(input.oldCustomDomain) : '';
+
+  const newHosts: Array<{ host: string; type: 'subdomain' | 'custom' }> = [];
+  if (cleanSub) {
+    newHosts.push({ host: `${cleanSub}.${cleanBase}`, type: 'subdomain' });
+  }
+  if (cleanCustom) {
+    newHosts.push({ host: cleanCustom, type: 'custom' });
+    if (!cleanCustom.startsWith('www.')) {
+      newHosts.push({ host: `www.${cleanCustom}`, type: 'custom' });
+    }
+  }
+
+  const hostsToRemove = new Set<string>();
+  if (oldSub && oldSub !== cleanSub) {
+    hostsToRemove.add(`${oldSub}.${cleanBase}`);
+  }
+  if (oldCustom && oldCustom !== cleanCustom) {
+    hostsToRemove.add(oldCustom);
+    if (!oldCustom.startsWith('www.')) {
+      hostsToRemove.add(`www.${oldCustom}`);
+    }
+  }
+  // Ensure we never delete a host that is still in newHosts
+  for (const h of newHosts) {
+    hostsToRemove.delete(h.host);
+  }
+
+  // Local uniqueness check
+  const allLocal = getLocalInstitutions();
+  const conflictLocal = allLocal.find(inst => {
+    if (inst.id === input.institutionId) return false;
+    if (cleanCustom && inst.custom_domain && normalizeHost(inst.custom_domain) === cleanCustom) return true;
+    if (cleanSub && inst.subdomain && normalizeSubdomain(inst.subdomain) === cleanSub) return true;
+    return false;
+  });
+  if (conflictLocal) {
+    throw new Error(`এই ডোমেইন বা সাবডোমেইনটি ইতিমধ্যে "${conflictLocal.name_bn}" প্রতিষ্ঠানে ব্যবহৃত হচ্ছে।`);
+  }
+
+  if (isFirebaseConfigured && db) {
+    const firestoreDb = db;
+    // Check uniqueness for all target hosts in Firestore first
+    for (const item of newHosts) {
+      const existingSnap = await getDoc(doc(firestoreDb, 'domains', item.host));
+      if (existingSnap.exists()) {
+        const data = existingSnap.data() as Partial<DomainMapping>;
+        if (data.institutionId && data.institutionId !== input.institutionId) {
+          throw new Error(`"${item.host}" ইতিমধ্যে অন্য একটি প্রতিষ্ঠানে সংযুক্ত রয়েছে।`);
+        }
+      }
+    }
+
+    // Write new mappings
+    for (const item of newHosts) {
+      const mapping: DomainMapping = {
+        host: item.host,
+        institutionId: input.institutionId,
+        slug: input.slug,
+        type: item.type,
+        status: input.status
+      };
+      await setDoc(doc(firestoreDb, 'domains', item.host), stripUndefined({
+        ...mapping,
+        updated_at: serverTimestamp()
+      }));
+    }
+
+    // Clean up old mappings that are no longer used
+    for (const oldHost of hostsToRemove) {
+      try {
+        const snap = await getDoc(doc(firestoreDb, 'domains', oldHost));
+        if (snap.exists() && snap.data().institutionId === input.institutionId) {
+          await deleteDoc(doc(firestoreDb, 'domains', oldHost));
+        }
+      } catch (err) {
+        console.warn('Could not delete old domain mapping:', oldHost, err);
+      }
+    }
+
+    // Update institution document
+    await updateDoc(doc(firestoreDb, 'institutions', input.institutionId), {
+      subdomain: cleanSub,
+      custom_domain: cleanCustom,
+      domain_status: input.status,
+      updated_at: serverTimestamp()
+    });
+  }
+
+  const updatedAll = allLocal.map(inst =>
+    inst.id === input.institutionId
+      ? { ...inst, subdomain: cleanSub, custom_domain: cleanCustom, domain_status: input.status }
+      : inst
+  );
+  saveLocalInstitutions(updatedAll);
+  await writeAuditLog(
+    input.institutionId,
+    'update',
+    'domains',
+    cleanCustom || `${cleanSub}.${cleanBase}`,
+    `ডোমেইন/সাবডোমেইন হালনাগাদ: ${cleanCustom || `${cleanSub}.${cleanBase}`}`
+  );
+
+  return {
+    subdomain: cleanSub,
+    custom_domain: cleanCustom,
+    domain_status: input.status
+  };
+}
+
 

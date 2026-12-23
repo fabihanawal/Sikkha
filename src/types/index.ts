@@ -65,6 +65,9 @@ export interface Institution {
   vision_bn?: string;
   status: InstitutionStatus;
   plan: InstitutionPlan;
+  subdomain?: string;
+  custom_domain?: string;
+  domain_status?: 'pending' | 'active' | 'disabled';
   theme: InstitutionTheme;
   digit_style: 'bn' | 'en';
   footer_disclaimer?: string;
@@ -268,4 +271,20 @@ export interface PlatformAdmin {
   email: string;
   role: 'super_admin';
   created_at?: any;
+}
+
+export interface DomainMapping {
+  host: string;
+  institutionId: string;
+  slug: string;
+  type: 'subdomain' | 'custom';
+  status: 'pending' | 'active' | 'disabled';
+  updated_at?: any;
+}
+
+export interface PlatformConfig {
+  base_domain: string;
+  cname_target: string;
+  a_record_ip: string;
+  updated_at?: any;
 }

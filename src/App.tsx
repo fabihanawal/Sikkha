@@ -1,7 +1,8 @@
-import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { InstitutionProvider } from './context/InstitutionContext';
+import { resolveHostSlug } from './lib/tenant';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { ToastContainer } from './components/common/ToastContainer';
 
@@ -87,6 +88,33 @@ const RouteFallback: React.FC = () => (
   </div>
 );
 
+const HostRouteEntry: React.FC = () => {
+  const navigate = useNavigate();
+  const [checked, setChecked] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    resolveHostSlug(window.location.hostname)
+      .then(slug => {
+        if (!active) return;
+        if (slug) {
+          navigate(`/${slug}`, { replace: true });
+        } else {
+          setChecked(true);
+        }
+      })
+      .catch(() => {
+        if (active) setChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [navigate]);
+
+  if (!checked) return <RouteFallback />;
+  return <PlatformLandingPage />;
+};
+
 export default function App() {
   return (
     <ErrorBoundary>
@@ -95,8 +123,8 @@ export default function App() {
           <BrowserRouter>
             <Suspense fallback={<RouteFallback />}>
               <Routes>
-                {/* Platform Directory Landing */}
-                <Route path="/" element={<PlatformLandingPage />} />
+                {/* Platform Directory Landing (or Custom Domain / Subdomain redirect) */}
+                <Route path="/" element={<HostRouteEntry />} />
 
                 {/* Super Admin Console */}
                 <Route path="/super" element={<SuperAdminPage />} />
