@@ -32,32 +32,38 @@ export const AdminSettingsPage: React.FC = () => {
     e.preventDefault();
     setSaving(true);
     try {
-      await updateInstitutionSettings(form.id, {
+      const payload: Partial<Institution> = {
         name_bn: form.name_bn,
-        name_en: form.name_en,
-        eiin: form.eiin,
-        mpo_code: form.mpo_code,
+        name_en: form.name_en || '',
+        eiin: form.eiin || '',
+        mpo_code: form.mpo_code || '',
         board: form.board,
         division: form.division,
         district: form.district,
-        upazila: form.upazila,
-        union: form.union,
-        address: form.address,
-        phone: form.phone,
-        email: form.email,
-        logo_url: form.logo_url,
+        upazila: form.upazila || '',
+        union: form.union || '',
+        address: form.address || '',
+        phone: form.phone || '',
+        email: form.email || '',
+        logo_url: form.logo_url || '',
         digit_style: form.digit_style,
         theme: form.theme,
-        footer_disclaimer: form.footer_disclaimer,
-        is_admission_open: form.is_admission_open,
-        admission_open_date: form.admission_open_date,
-        admission_close_date: form.admission_close_date,
-        lat: form.lat,
-        lng: form.lng
-      });
+        footer_disclaimer: form.footer_disclaimer || '',
+        is_admission_open: Boolean(form.is_admission_open),
+        admission_open_date: form.admission_open_date || '',
+        admission_close_date: form.admission_close_date || ''
+      };
+      if (typeof form.lat === 'number' && !Number.isNaN(form.lat)) {
+        payload.lat = form.lat;
+      }
+      if (typeof form.lng === 'number' && !Number.isNaN(form.lng)) {
+        payload.lng = form.lng;
+      }
+      await updateInstitutionSettings(form.id, payload);
       await refreshInstitution();
       showToast('প্রতিষ্ঠান সেটিংস সংরক্ষণ করা হয়েছে', 'success');
-    } catch {
+    } catch (err) {
+      console.error('Failed to save institution settings:', err);
       showToast('সংরক্ষণে সমস্যা হয়েছে', 'error');
     } finally {
       setSaving(false);

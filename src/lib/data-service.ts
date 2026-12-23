@@ -82,6 +82,26 @@ function saveLocalData<T>(institutionId: string, subcollection: string, data: T[
   }
 }
 
+// Firestore rejects objects containing `undefined` field values.
+// Strip undefined keys (recursively for plain objects) while preserving FieldValue, null, booleans, numbers, and empty strings.
+function stripUndefined<T extends Record<string, any>>(obj: T): Record<string, any> {
+  const result: Record<string, any> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (value === undefined) continue;
+    if (
+      value !== null &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      Object.getPrototypeOf(value) === Object.prototype
+    ) {
+      result[key] = stripUndefined(value);
+    } else {
+      result[key] = value;
+    }
+  }
+  return result;
+}
+
 // Write Audit Log
 export async function writeAuditLog(
   institutionId: string,
@@ -105,10 +125,10 @@ export async function writeAuditLog(
   if (isFirebaseConfigured && db) {
     const path = `institutions/${institutionId}/auditLogs`;
     try {
-      await setDoc(doc(db, path, logEntry.id), {
+      await setDoc(doc(db, path, logEntry.id), stripUndefined({
         ...logEntry,
         timestamp: serverTimestamp()
-      });
+      }));
     } catch (err) {
       console.warn('Failed to write audit log to Firestore:', err);
     }
@@ -1089,11 +1109,13 @@ export async function updateInstitutionSettings(
   institutionId: string,
   updates: Partial<Institution>
 ): Promise<Institution> {
+  const cleanUpdates = stripUndefined(updates as Record<string, any>) as Partial<Institution>;
+
   if (isFirebaseConfigured && db) {
     const path = `institutions/${institutionId}`;
     try {
       await updateDoc(doc(db, 'institutions', institutionId), {
-        ...updates,
+        ...cleanUpdates,
         updated_at: serverTimestamp()
       });
     } catch (err) {
@@ -1105,14 +1127,14 @@ export async function updateInstitutionSettings(
   let updatedInst: Institution | null = null;
   const newAll = all.map(inst => {
     if (inst.id === institutionId) {
-      updatedInst = { ...inst, ...updates };
+      updatedInst = { ...inst, ...cleanUpdates };
       return updatedInst;
     }
     return inst;
   });
   saveLocalInstitutions(newAll);
   await writeAuditLog(institutionId, 'update', 'settings', institutionId, 'প্রতিষ্ঠান সেটিংস এবং প্রোফাইল তথ্য হালনাগাদ করা হয়েছে');
-  return updatedInst || (updates as Institution);
+  return updatedInst || (cleanUpdates as Institution);
 }
 
 // --- Platform Super Admin operations ---
@@ -1188,16 +1210,16 @@ export async function createInstitution(
           throw new Error(`The slug '${cleanSlug}' is already taken.`);
         }
         txn.set(slugRef, { institutionId: id });
-        txn.set(doc(firestoreDb, 'institutions', id), {
+        txn.set(doc(firestoreDb, 'institutions', id), stripUndefined({
           ...newInstitution,
           created_at: serverTimestamp(),
           updated_at: serverTimestamp()
-        });
+        }));
         for (const mem of initialMembers) {
-          txn.set(doc(firestoreDb, 'institutions', id, 'members', mem.email), {
+          txn.set(doc(firestoreDb, 'institutions', id, 'members', mem.email), stripUndefined({
             ...mem,
             created_at: serverTimestamp()
-          });
+          }));
         }
       });
     } catch (err) {
