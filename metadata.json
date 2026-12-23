@@ -1,0 +1,6 @@
+{
+  "name": "ShikkhaSetu - Bangladesh School & College Portal Platform",
+  "description": "Multi-tenant website platform for schools, colleges, madrasas and technical institutions in Bangladesh with public portal and institution administration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

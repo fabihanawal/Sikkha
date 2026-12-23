@@ -1,0 +1,24 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAllowedType() {
+      return request.resource.contentType.matches('image/.*') ||
+             request.resource.contentType == 'application/pdf';
+    }
+
+    function isAllowedSize() {
+      return request.resource.size <= 5 * 1024 * 1024; // 5 MB limit
+    }
+
+    // Public read for public website assets
+    match /institutions/{instId}/{allPaths=**} {
+      allow read: if true;
+      allow write: if isSignedIn() && isAllowedType() && isAllowedSize();
+    }
+  }
+}

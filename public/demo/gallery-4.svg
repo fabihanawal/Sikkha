@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <rect width="800" height="600" fill="#fdf4ff"/>
+  <circle cx="400" cy="240" r="110" fill="#a855f7" opacity="0.15"/>
+  <path d="M360 220 C380 180 420 180 440 220 C460 260 400 300 400 300 C400 300 340 260 360 220 Z" fill="#9333ea" opacity="0.4"/>
+  <text x="400" y="420" font-family="'Noto Sans Bengali', sans-serif" font-size="28" font-weight="600" fill="#7e22ce" text-anchor="middle">সাংস্কৃতিক অনুষ্ঠান ও বিতর্ক উৎসব</text>
+</svg>

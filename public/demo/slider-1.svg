@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500">
+  <defs>
+    <linearGradient id="sliderGrad1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0a5c9e"/>
+      <stop offset="50%" stop-color="#144d7d"/>
+      <stop offset="100%" stop-color="#073056"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#1ea0e6" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="#0a5c9e" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="500" fill="url(#sliderGrad1)"/>
+  <rect x="0" y="380" width="1200" height="120" fill="url(#accentGrad)"/>
+  
+  <!-- Campus building stylized graphic -->
+  <g opacity="0.22" fill="#ffffff">
+    <rect x="150" y="160" width="300" height="240" rx="4"/>
+    <polygon points="120,160 300,70 480,160"/>
+    <rect x="200" y="190" width="45" height="60" rx="3"/>
+    <rect x="275" y="190" width="50" height="60" rx="3"/>
+    <rect x="355" y="190" width="45" height="60" rx="3"/>
+    <rect x="200" y="280" width="45" height="60" rx="3"/>
+    <rect x="270" y="260" width="60" height="140" rx="20"/>
+    <rect x="355" y="280" width="45" height="60" rx="3"/>
+    
+    <!-- Science / Books elements -->
+    <circle cx="850" cy="220" r="110" stroke="#ffffff" stroke-width="4" fill="none" stroke-dasharray="8 6"/>
+    <circle cx="850" cy="220" r="70" stroke="#1ea0e6" stroke-width="3" fill="none"/>
+    <path d="M790 320 L850 280 L910 320 L910 370 L850 340 L790 370 Z"/>
+  </g>
+
+  <!-- Bengali typographic banner text overlay -->
+  <text x="600" y="220" font-family="'Noto Sans Bengali', sans-serif" font-size="44" font-weight="700" fill="#ffffff" text-anchor="middle">গুণগত শিক্ষাই আমাদের অঙ্গীকার</text>
+  <text x="600" y="275" font-family="'Noto Sans Bengali', sans-serif" font-size="22" font-weight="400" fill="#bfdbfe" text-anchor="middle">নৈতিক চরিত্র গঠন ও মেধার বিকাশে আমরা বদ্ধপরিকর</text>
+</svg>

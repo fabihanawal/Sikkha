@@ -1,0 +1,131 @@
+{
+  "entities": {
+    "Institution": {
+      "title": "Institution",
+      "description": "Educational institution (School, College, Madrasah, etc.)",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "maxLength": 80, "pattern": "^[a-z0-9-]+$" },
+        "name_bn": { "type": "string", "maxLength": 200 },
+        "name_en": { "type": "string", "maxLength": 200 },
+        "type": { "type": "string", "enum": ["school", "college", "madrasah", "technical", "primary"] },
+        "status": { "type": "string", "enum": ["draft", "active", "suspended"] },
+        "plan": { "type": "string", "enum": ["basic", "standard", "premium"] },
+        "phone": { "type": "string", "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["slug", "name_bn", "type", "status", "plan"]
+    },
+    "SlugRecord": {
+      "title": "Slug Record",
+      "description": "Unique mapping of URL slug to institution ID",
+      "type": "object",
+      "properties": {
+        "institutionId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["institutionId"]
+    },
+    "Member": {
+      "title": "Institution Member",
+      "description": "Role-based member for institution administration",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "enum": ["principal", "editor", "teacher", "accountant", "admission"] },
+        "name": { "type": "string", "maxLength": 120 },
+        "active": { "type": "boolean" }
+      },
+      "required": ["role", "name", "active"]
+    },
+    "Notice": {
+      "title": "Notice",
+      "description": "Institutional notice or circular",
+      "type": "object",
+      "properties": {
+        "title_bn": { "type": "string", "maxLength": 300 },
+        "title_en": { "type": "string", "maxLength": 300 },
+        "body": { "type": "string", "maxLength": 50000 },
+        "category": { "type": "string", "enum": ["notices", "admission", "exam", "results", "vacation", "general"] },
+        "pinned": { "type": "boolean" },
+        "published": { "type": "boolean" }
+      },
+      "required": ["title_bn", "body", "category", "published"]
+    },
+    "Admission": {
+      "title": "Admission Application",
+      "description": "Student admission application form",
+      "type": "object",
+      "properties": {
+        "application_id": { "type": "string", "maxLength": 30, "pattern": "^APP-[0-9]{4}-[0-9]{6}$" },
+        "student_name": { "type": "string", "maxLength": 150 },
+        "father_name": { "type": "string", "maxLength": 150 },
+        "mother_name": { "type": "string", "maxLength": 150 },
+        "guardian_mobile": { "type": "string", "maxLength": 15, "pattern": "^01[3-9][0-9]{8}$" },
+        "dob": { "type": "string", "maxLength": 20 },
+        "target_class": { "type": "string", "maxLength": 50 },
+        "present_address": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "reviewing", "accepted", "rejected", "waitlist"] }
+      },
+      "required": ["application_id", "student_name", "father_name", "mother_name", "guardian_mobile", "dob", "target_class", "status"]
+    },
+    "Message": {
+      "title": "Contact Message",
+      "description": "Public contact form message",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "maxLength": 100 },
+        "message": { "type": "string", "maxLength": 2000 },
+        "read": { "type": "boolean" }
+      },
+      "required": ["name", "phone", "message"]
+    },
+    "AuditLog": {
+      "title": "Audit Log",
+      "description": "Immutable log of administrative operations",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "enum": ["create", "update", "delete"] },
+        "collection": { "type": "string", "maxLength": 60 },
+        "docId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["uid", "email", "action", "collection", "docId"]
+    }
+  },
+  "firestore": {
+    "/platform_admins/{email}": {
+      "schema": "object",
+      "description": "Platform super administrators document"
+    },
+    "/slugs/{slug}": {
+      "schema": "SlugRecord",
+      "description": "Mapping from tenant URL slug to institution ID"
+    },
+    "/institutions/{institutionId}": {
+      "schema": "Institution",
+      "description": "Institution profile, theme, and configuration"
+    },
+    "/institutions/{institutionId}/members/{email}": {
+      "schema": "Member",
+      "description": "Institution role-based staff members"
+    },
+    "/institutions/{institutionId}/notices/{noticeId}": {
+      "schema": "Notice",
+      "description": "Notices and announcements"
+    },
+    "/institutions/{institutionId}/admissions/{admissionId}": {
+      "schema": "Admission",
+      "description": "Student admission applications"
+    },
+    "/institutions/{institutionId}/messages/{messageId}": {
+      "schema": "Message",
+      "description": "Public feedback and contact submissions"
+    },
+    "/institutions/{institutionId}/auditLogs/{logId}": {
+      "schema": "AuditLog",
+      "description": "Administrative audit trail"
+    }
+  }
+}

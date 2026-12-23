@@ -1,0 +1,258 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny-all catch-all rule
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Functions ---
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function userEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isPlatformAdmin() {
+      return hasVerifiedEmail() && (
+        userEmail() == 'tayebkjl@gmail.com' ||
+        exists(/databases/$(database)/documents/platform_admins/$(userEmail()))
+      );
+    }
+
+    function getMemberDoc(instId) {
+      return /databases/$(database)/documents/institutions/$(instId)/members/$(userEmail());
+    }
+
+    function isMemberActive(instId) {
+      return hasVerifiedEmail() &&
+        exists(getMemberDoc(instId)) &&
+        get(getMemberDoc(instId)).data.active == true;
+    }
+
+    function memberRole(instId) {
+      return get(getMemberDoc(instId)).data.role;
+    }
+
+    function hasRole(instId, roles) {
+      return isPlatformAdmin() || (isMemberActive(instId) && memberRole(instId) in roles);
+    }
+
+    function isInstitutionActive(instId) {
+      return get(/databases/$(database)/documents/institutions/$(instId)).data.status == 'active';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // --- Connection probe doc (read-only health check) ---
+    match /test/connection {
+      allow get: if false;
+    }
+
+    // --- Platform Admins collection ---
+    // Signed-in users can read only their own admin record; super admins can read/write all
+    match /platform_admins/{email} {
+      allow get: if isPlatformAdmin() || (hasVerifiedEmail() && email.lower() == userEmail());
+      allow list: if isPlatformAdmin();
+      allow write: if isPlatformAdmin();
+    }
+
+    // --- URL Slugs mapping collection ---
+    // Anyone can read slugs for tenant resolution. Only platform admins can write.
+    match /slugs/{slug} {
+      allow read: if true;
+      allow write: if isPlatformAdmin();
+    }
+
+    // --- Custom Domains mapping collection (future-proof) ---
+    match /domains/{host} {
+      allow read: if true;
+      allow write: if isPlatformAdmin();
+    }
+
+    // --- Institutions collection ---
+    match /institutions/{instId} {
+      allow get: if isValidId(instId) && (isPlatformAdmin() || resource.data.status == 'active' || isMemberActive(instId));
+      allow list: if isPlatformAdmin() || resource.data.status == 'active';
+
+      // Full create/delete by platform admins only
+      allow create: if isValidId(instId) && isPlatformAdmin();
+      allow delete: if isValidId(instId) && isPlatformAdmin();
+
+      // Platform admins can update everything; principals can update profile fields but NOT status, plan, modules, slug, or id
+      allow update: if isValidId(instId) && (
+        isPlatformAdmin() || (
+          hasRole(instId, ['principal']) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'plan', 'modules', 'slug', 'id'])
+        )
+      );
+
+      // --- Members subcollection ---
+      match /members/{email} {
+        allow read: if isPlatformAdmin() || isMemberActive(instId);
+        allow create, update, delete: if isPlatformAdmin() || hasRole(instId, ['principal']);
+      }
+
+      // --- Notices subcollection ---
+      match /notices/{noticeId} {
+        allow get: if isValidId(noticeId) && ((isInstitutionActive(instId) && resource.data.published == true) || hasRole(instId, ['principal', 'editor', 'teacher']));
+        allow list: if resource.data.published == true || hasRole(instId, ['principal', 'editor', 'teacher']);
+        allow create, update, delete: if isValidId(noticeId) && hasRole(instId, ['principal', 'editor']);
+      }
+
+      // --- News subcollection ---
+      match /news/{newsId} {
+        allow get: if isValidId(newsId) && ((isInstitutionActive(instId) && resource.data.published == true) || hasRole(instId, ['principal', 'editor']));
+        allow list: if resource.data.published == true || hasRole(instId, ['principal', 'editor']);
+        allow create, update, delete: if isValidId(newsId) && hasRole(instId, ['principal', 'editor']);
+      }
+
+      // --- Teachers subcollection ---
+      match /teachers/{teacherId} {
+        allow read: if isInstitutionActive(instId) || isMemberActive(instId) || isPlatformAdmin();
+        allow create, delete: if isValidId(teacherId) && hasRole(instId, ['principal', 'editor']);
+        allow update: if isValidId(teacherId) && (
+          hasRole(instId, ['principal', 'editor']) || (
+            isMemberActive(instId) &&
+            resource.data.email == userEmail() &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone', 'photo_url', 'subject'])
+          )
+        );
+      }
+
+      // --- Home Sections & Sliders subcollections ---
+      match /homeSections/{sectionId} {
+        allow read: if isInstitutionActive(instId) || isMemberActive(instId) || isPlatformAdmin();
+        allow write: if hasRole(instId, ['principal', 'editor']);
+      }
+
+      match /sliders/{sliderId} {
+        allow get: if isValidId(sliderId) && ((isInstitutionActive(instId) && resource.data.active == true) || hasRole(instId, ['principal', 'editor']));
+        allow list: if resource.data.active == true || hasRole(instId, ['principal', 'editor']);
+        allow write: if hasRole(instId, ['principal', 'editor']);
+      }
+
+      match /serviceGroups/{groupId} {
+        allow read: if isInstitutionActive(instId) || isMemberActive(instId) || isPlatformAdmin();
+        allow write: if hasRole(instId, ['principal', 'editor']);
+      }
+
+      match /emergencyNumbers/{numberId} {
+        allow read: if isInstitutionActive(instId) || isMemberActive(instId) || isPlatformAdmin();
+        allow write: if hasRole(instId, ['principal', 'editor']);
+      }
+
+      match /promos/{promoId} {
+        allow read: if isInstitutionActive(instId) || isMemberActive(instId) || isPlatformAdmin();
+        allow write: if hasRole(instId, ['principal', 'editor']);
+      }
+
+      // --- Gallery subcollection ---
+      match /gallery/{itemId} {
+        allow read: if isInstitutionActive(instId) || isMemberActive(instId) || isPlatformAdmin();
+        allow write: if hasRole(instId, ['principal', 'editor']);
+      }
+
+      // --- Documents subcollection ---
+      match /documents/{docId} {
+        allow get: if isValidId(docId) && ((isInstitutionActive(instId) && resource.data.public == true) || hasRole(instId, ['principal', 'editor']));
+        allow list: if resource.data.public == true || hasRole(instId, ['principal', 'editor']);
+        allow update: if isValidId(docId) && (
+          hasRole(instId, ['principal', 'editor']) || (
+            isInstitutionActive(instId) &&
+            resource.data.public == true &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['download_count']) &&
+            request.resource.data.download_count is int &&
+            request.resource.data.download_count == resource.data.download_count + 1
+          )
+        );
+        allow create, delete: if isValidId(docId) && hasRole(instId, ['principal', 'editor']);
+      }
+
+      // --- Custom Pages subcollection ---
+      match /pages/{pageId} {
+        allow get: if isValidId(pageId) && ((isInstitutionActive(instId) && resource.data.published == true) || hasRole(instId, ['principal', 'editor']));
+        allow list: if resource.data.published == true || hasRole(instId, ['principal', 'editor']);
+        allow write: if hasRole(instId, ['principal', 'editor']);
+      }
+
+      // --- Menus subcollection ---
+      match /menus/{menuId} {
+        allow read: if isInstitutionActive(instId) || isMemberActive(instId) || isPlatformAdmin();
+        allow write: if hasRole(instId, ['principal', 'editor']);
+      }
+
+      // --- Admissions subcollection ---
+      // Public can CREATE only with validated fields and status == 'pending'.
+      // Read & update restricted to principal, admission, accountant.
+      match /admissions/{admissionId} {
+        allow create: if isValidId(admissionId) &&
+          isInstitutionActive(instId) &&
+          request.resource.data.status == 'pending' &&
+          request.resource.data.student_name is string &&
+          request.resource.data.student_name.size() > 0 &&
+          request.resource.data.student_name.size() <= 150 &&
+          request.resource.data.father_name is string &&
+          request.resource.data.father_name.size() > 0 &&
+          request.resource.data.father_name.size() <= 150 &&
+          request.resource.data.mother_name is string &&
+          request.resource.data.mother_name.size() > 0 &&
+          request.resource.data.mother_name.size() <= 150 &&
+          request.resource.data.guardian_mobile is string &&
+          request.resource.data.guardian_mobile.matches('^01[3-9][0-9]{8}$') &&
+          request.resource.data.target_class is string &&
+          request.resource.data.target_class.size() <= 80 &&
+          request.resource.data.present_address is string &&
+          request.resource.data.present_address.size() <= 500;
+
+        allow read, update: if hasRole(instId, ['principal', 'admission', 'accountant']);
+        allow delete: if isValidId(admissionId) && hasRole(instId, ['principal']);
+      }
+
+      // Admission counters for atomic sequential ID generation
+      match /counters/admission {
+        allow get: if isInstitutionActive(instId);
+        allow create: if isInstitutionActive(instId) &&
+          request.resource.data.keys().hasOnly(['current']) &&
+          request.resource.data.current is int &&
+          request.resource.data.current >= 1;
+        allow update: if isInstitutionActive(instId) &&
+          request.resource.data.keys().hasOnly(['current']) &&
+          request.resource.data.current is int &&
+          request.resource.data.current == resource.data.current + 1;
+      }
+
+      // --- Messages subcollection ---
+      match /messages/{messageId} {
+        allow create: if isValidId(messageId) &&
+          isInstitutionActive(instId) &&
+          request.resource.data.name is string &&
+          request.resource.data.name.size() > 0 &&
+          request.resource.data.name.size() <= 100 &&
+          request.resource.data.message is string &&
+          request.resource.data.message.size() > 0 &&
+          request.resource.data.message.size() <= 2000 &&
+          request.resource.data.read == false;
+
+        allow read, update, delete: if hasRole(instId, ['principal', 'editor']);
+      }
+
+      // --- Audit Logs subcollection ---
+      match /auditLogs/{logId} {
+        allow create: if isValidId(logId) && (isMemberActive(instId) || isPlatformAdmin());
+        allow read: if hasRole(instId, ['principal']);
+        allow update, delete: if false;
+      }
+    }
+  }
+}
