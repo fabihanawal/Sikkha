@@ -50,7 +50,12 @@ import {
   DEFAULT_MENU_ITEMS,
   DEMO_HOME_SECTIONS
 } from '../data/demo-data';
-import { getLocalInstitutions, saveLocalInstitutions } from './tenant';
+import {
+  getLocalInstitutions,
+  saveLocalInstitutions,
+  isUnseededDemoInstitution,
+  clearUnseededDemoInstitution
+} from './tenant';
 
 // Local storage key builder for institution subcollections in demo mode
 function getStorageKey(institutionId: string, subcollection: string): string {
@@ -150,7 +155,7 @@ export async function getAuditLogs(institutionId: string): Promise<AuditLog[]> {
 
 // --- Home Sections ---
 export async function getHomeSections(institutionId: string): Promise<HomeSection[]> {
-  if (isFirebaseConfigured && db) {
+  if (isFirebaseConfigured && db && !isUnseededDemoInstitution(institutionId)) {
     const path = `institutions/${institutionId}/homeSections`;
     try {
       const q = query(collection(db, path), orderBy('order', 'asc'));
@@ -186,7 +191,7 @@ export async function getNotices(
   category?: string,
   publishedOnly = true
 ): Promise<Notice[]> {
-  if (isFirebaseConfigured && db) {
+  if (isFirebaseConfigured && db && !isUnseededDemoInstitution(institutionId)) {
     const path = `institutions/${institutionId}/notices`;
     try {
       const q = publishedOnly
@@ -282,7 +287,7 @@ export async function deleteNotice(institutionId: string, noticeId: string): Pro
 
 // --- News ---
 export async function getNews(institutionId: string, publishedOnly = true): Promise<NewsItem[]> {
-  if (isFirebaseConfigured && db) {
+  if (isFirebaseConfigured && db && !isUnseededDemoInstitution(institutionId)) {
     const path = `institutions/${institutionId}/news`;
     try {
       const q = publishedOnly
@@ -354,7 +359,7 @@ export async function deleteNews(institutionId: string, newsId: string): Promise
 
 // --- Teachers ---
 export async function getTeachers(institutionId: string): Promise<Teacher[]> {
-  if (isFirebaseConfigured && db) {
+  if (isFirebaseConfigured && db && !isUnseededDemoInstitution(institutionId)) {
     const path = `institutions/${institutionId}/teachers`;
     try {
       const q = query(collection(db, path), orderBy('sort_order', 'asc'));
@@ -419,16 +424,18 @@ export async function deleteTeacher(institutionId: string, teacherId: string): P
 
 // --- Sliders ---
 export async function getSliders(institutionId: string, activeOnly = true): Promise<Slider[]> {
-  if (isFirebaseConfigured && db) {
+  if (isFirebaseConfigured && db && !isUnseededDemoInstitution(institutionId)) {
     const path = `institutions/${institutionId}/sliders`;
     try {
-      const q = query(collection(db, path), orderBy('sort_order', 'asc'));
+      const q = activeOnly
+        ? query(collection(db, path), where('active', '==', true))
+        : query(collection(db, path));
       const snap = await getDocs(q);
       if (!snap.empty) {
-        let sliders = snap.docs.map(d => ({ id: d.id, ...d.data() } as Slider));
-        if (activeOnly) sliders = sliders.filter(s => s.active);
-        return sliders;
+        const sliders = snap.docs.map(d => ({ id: d.id, ...d.data() } as Slider));
+        return sliders.sort((a, b) => a.sort_order - b.sort_order);
       }
+      return [];
     } catch (err) {
       handleFirestoreError(err, OperationType.LIST, path);
     }
@@ -483,7 +490,7 @@ export async function deleteSlider(institutionId: string, sliderId: string): Pro
 
 // --- Service Groups & Emergency Numbers & Promos ---
 export async function getServiceGroups(institutionId: string): Promise<ServiceGroup[]> {
-  if (isFirebaseConfigured && db) {
+  if (isFirebaseConfigured && db && !isUnseededDemoInstitution(institutionId)) {
     const path = `institutions/${institutionId}/serviceGroups`;
     try {
       const snap = await getDocs(collection(db, path));
@@ -508,7 +515,7 @@ export async function saveServiceGroups(institutionId: string, groups: ServiceGr
 }
 
 export async function getEmergencyNumbers(institutionId: string): Promise<EmergencyNumber[]> {
-  if (isFirebaseConfigured && db) {
+  if (isFirebaseConfigured && db && !isUnseededDemoInstitution(institutionId)) {
     const path = `institutions/${institutionId}/emergencyNumbers`;
     try {
       const snap = await getDocs(collection(db, path));
@@ -533,7 +540,7 @@ export async function saveEmergencyNumbers(institutionId: string, numbers: Emerg
 }
 
 export async function getPromos(institutionId: string): Promise<PromoItem[]> {
-  if (isFirebaseConfigured && db) {
+  if (isFirebaseConfigured && db && !isUnseededDemoInstitution(institutionId)) {
     const path = `institutions/${institutionId}/promos`;
     try {
       const snap = await getDocs(collection(db, path));
@@ -559,7 +566,7 @@ export async function savePromos(institutionId: string, promos: PromoItem[]): Pr
 
 // --- Gallery ---
 export async function getGallery(institutionId: string): Promise<GalleryItem[]> {
-  if (isFirebaseConfigured && db) {
+  if (isFirebaseConfigured && db && !isUnseededDemoInstitution(institutionId)) {
     const path = `institutions/${institutionId}/gallery`;
     try {
       const snap = await getDocs(collection(db, path));
@@ -620,7 +627,7 @@ export async function deleteGalleryItem(institutionId: string, itemId: string): 
 
 // --- Documents / Downloads ---
 export async function getDocuments(institutionId: string, publicOnly = true): Promise<DocumentItem[]> {
-  if (isFirebaseConfigured && db) {
+  if (isFirebaseConfigured && db && !isUnseededDemoInstitution(institutionId)) {
     const path = `institutions/${institutionId}/documents`;
     try {
       const q = publicOnly
@@ -975,13 +982,14 @@ export async function saveMember(institutionId: string, member: Member): Promise
 
 // --- Custom Pages ---
 export async function getCustomPages(institutionId: string, publishedOnly = true): Promise<CustomPage[]> {
-  if (isFirebaseConfigured && db) {
+  if (isFirebaseConfigured && db && !isUnseededDemoInstitution(institutionId)) {
     const path = `institutions/${institutionId}/pages`;
     try {
-      const snap = await getDocs(collection(db, path));
-      let pages = snap.docs.map(d => ({ id: d.id, ...d.data() } as CustomPage));
-      if (publishedOnly) pages = pages.filter(p => p.published);
-      return pages;
+      const q = publishedOnly
+        ? query(collection(db, path), where('published', '==', true))
+        : query(collection(db, path));
+      const snap = await getDocs(q);
+      return snap.docs.map(d => ({ id: d.id, ...d.data() } as CustomPage));
     } catch (err) {
       handleFirestoreError(err, OperationType.LIST, path);
     }
@@ -1036,7 +1044,7 @@ export async function deleteCustomPage(institutionId: string, pageId: string): P
 
 // --- Menus ---
 export async function getMenuItems(institutionId: string): Promise<MenuItem[]> {
-  if (isFirebaseConfigured && db) {
+  if (isFirebaseConfigured && db && !isUnseededDemoInstitution(institutionId)) {
     const path = `institutions/${institutionId}/menus`;
     try {
       const q = query(collection(db, path), orderBy('order', 'asc'));
@@ -1280,5 +1288,7 @@ export async function seedDemoDataToFirestore(): Promise<void> {
       current: 102
     }, { merge: true });
   }
+
+  clearUnseededDemoInstitution();
 }
 

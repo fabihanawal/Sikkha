@@ -47,7 +47,8 @@ service cloud.firestore {
     }
 
     function isInstitutionActive(instId) {
-      return get(/databases/$(database)/documents/institutions/$(instId)).data.status == 'active';
+      return exists(/databases/$(database)/documents/institutions/$(instId)) &&
+        get(/databases/$(database)/documents/institutions/$(instId)).data.status == 'active';
     }
 
     function isValidId(id) {
@@ -82,7 +83,7 @@ service cloud.firestore {
 
     // --- Institutions collection ---
     match /institutions/{instId} {
-      allow get: if isValidId(instId) && (isPlatformAdmin() || resource.data.status == 'active' || isMemberActive(instId));
+      allow get: if isValidId(instId) && (isPlatformAdmin() || resource == null || resource.data.status == 'active' || isMemberActive(instId));
       allow list: if isPlatformAdmin() || resource.data.status == 'active';
 
       // Full create/delete by platform admins only
@@ -105,14 +106,14 @@ service cloud.firestore {
 
       // --- Notices subcollection ---
       match /notices/{noticeId} {
-        allow get: if isValidId(noticeId) && ((isInstitutionActive(instId) && resource.data.published == true) || hasRole(instId, ['principal', 'editor', 'teacher']));
+        allow get: if isValidId(noticeId) && (resource == null || (isInstitutionActive(instId) && resource.data.published == true) || hasRole(instId, ['principal', 'editor', 'teacher']));
         allow list: if resource.data.published == true || hasRole(instId, ['principal', 'editor', 'teacher']);
         allow create, update, delete: if isValidId(noticeId) && hasRole(instId, ['principal', 'editor']);
       }
 
       // --- News subcollection ---
       match /news/{newsId} {
-        allow get: if isValidId(newsId) && ((isInstitutionActive(instId) && resource.data.published == true) || hasRole(instId, ['principal', 'editor']));
+        allow get: if isValidId(newsId) && (resource == null || (isInstitutionActive(instId) && resource.data.published == true) || hasRole(instId, ['principal', 'editor']));
         allow list: if resource.data.published == true || hasRole(instId, ['principal', 'editor']);
         allow create, update, delete: if isValidId(newsId) && hasRole(instId, ['principal', 'editor']);
       }
@@ -137,7 +138,7 @@ service cloud.firestore {
       }
 
       match /sliders/{sliderId} {
-        allow get: if isValidId(sliderId) && ((isInstitutionActive(instId) && resource.data.active == true) || hasRole(instId, ['principal', 'editor']));
+        allow get: if isValidId(sliderId) && (resource == null || (isInstitutionActive(instId) && resource.data.active == true) || hasRole(instId, ['principal', 'editor']));
         allow list: if resource.data.active == true || hasRole(instId, ['principal', 'editor']);
         allow write: if hasRole(instId, ['principal', 'editor']);
       }
@@ -165,7 +166,7 @@ service cloud.firestore {
 
       // --- Documents subcollection ---
       match /documents/{docId} {
-        allow get: if isValidId(docId) && ((isInstitutionActive(instId) && resource.data.public == true) || hasRole(instId, ['principal', 'editor']));
+        allow get: if isValidId(docId) && (resource == null || (isInstitutionActive(instId) && resource.data.public == true) || hasRole(instId, ['principal', 'editor']));
         allow list: if resource.data.public == true || hasRole(instId, ['principal', 'editor']);
         allow update: if isValidId(docId) && (
           hasRole(instId, ['principal', 'editor']) || (
@@ -181,7 +182,7 @@ service cloud.firestore {
 
       // --- Custom Pages subcollection ---
       match /pages/{pageId} {
-        allow get: if isValidId(pageId) && ((isInstitutionActive(instId) && resource.data.published == true) || hasRole(instId, ['principal', 'editor']));
+        allow get: if isValidId(pageId) && (resource == null || (isInstitutionActive(instId) && resource.data.published == true) || hasRole(instId, ['principal', 'editor']));
         allow list: if resource.data.published == true || hasRole(instId, ['principal', 'editor']);
         allow write: if hasRole(instId, ['principal', 'editor']);
       }
