@@ -3,19 +3,24 @@ import { Link } from 'react-router-dom';
 import { getAllInstitutions } from '../../lib/data-service';
 import { Institution, InstitutionType } from '../../types';
 import { INSTITUTION_TYPES } from '../../data/education-boards';
-import geoBd from '../../data/geo-bd.json';
+import {
+  BD_DIVISIONS,
+  getAllDistricts,
+  getDistrictsByDivision,
+  getUpazilasByDistrict,
+  findUpazila,
+  getDivisionNameBn,
+  getDistrictNameBn,
+  useGeoUnions
+} from '../../lib/geo';
 import { InstitutionLogo } from '../../components/common/InstitutionLogo';
 import {
   GraduationCap,
   Search,
-  Filter,
   MapPin,
   Building,
   ArrowRight,
-  ShieldCheck,
-  CheckCircle2,
-  ExternalLink,
-  PlusCircle
+  ShieldCheck
 } from 'lucide-react';
 
 export const PlatformLandingPage: React.FC = () => {
@@ -23,7 +28,10 @@ export const PlatformLandingPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedType, setSelectedType] = useState<string>('all');
+  const [selectedDivision, setSelectedDivision] = useState<string>('all');
   const [selectedDistrict, setSelectedDistrict] = useState<string>('all');
+  const [selectedUpazila, setSelectedUpazila] = useState<string>('all');
+  const [selectedUnion, setSelectedUnion] = useState<string>('all');
 
   useEffect(() => {
     getAllInstitutions(true)
@@ -34,20 +42,49 @@ export const PlatformLandingPage: React.FC = () => {
       .catch(() => setLoading(false));
   }, []);
 
-  // Collect all unique districts from BD data
-  const allDistricts = geoBd.divisions.flatMap(div => div.districts);
+  const districts = selectedDivision === 'all'
+    ? getAllDistricts()
+    : getDistrictsByDivision(selectedDivision);
+  const upazilas = selectedDistrict === 'all'
+    ? []
+    : getUpazilasByDistrict(selectedDistrict, selectedDivision === 'all' ? undefined : selectedDivision);
+  const activeUpazilaObj = selectedUpazila === 'all'
+    ? undefined
+    : findUpazila(selectedUpazila, selectedDistrict === 'all' ? undefined : selectedDistrict, selectedDivision === 'all' ? undefined : selectedDivision);
+  const { unions, loading: loadingUnions } = useGeoUnions(activeUpazilaObj?.id);
 
   const filtered = institutions.filter(inst => {
-    const matchesSearch = !searchTerm.trim() ||
-      inst.name_bn.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (inst.name_en && inst.name_en.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      inst.slug.toLowerCase().includes(searchTerm.toLowerCase());
+    const q = searchTerm.toLowerCase().trim();
+    const matchesSearch = !q ||
+      inst.name_bn.toLowerCase().includes(q) ||
+      (inst.name_en && inst.name_en.toLowerCase().includes(q)) ||
+      (inst.address && inst.address.toLowerCase().includes(q)) ||
+      (inst.upazila && inst.upazila.toLowerCase().includes(q)) ||
+      (inst.union && inst.union.toLowerCase().includes(q)) ||
+      inst.slug.toLowerCase().includes(q);
 
     const matchesType = selectedType === 'all' || inst.type === selectedType;
+    const matchesDivision = selectedDivision === 'all' || inst.division.toLowerCase() === selectedDivision.toLowerCase();
     const matchesDistrict = selectedDistrict === 'all' || inst.district.toLowerCase() === selectedDistrict.toLowerCase();
+    const matchesUpazila = selectedUpazila === 'all' ||
+      (inst.upazila && (
+        inst.upazila.trim() === activeUpazilaObj?.name_bn ||
+        inst.upazila.trim().toLowerCase() === activeUpazilaObj?.name_en.toLowerCase() ||
+        inst.upazila.trim() === selectedUpazila
+      ));
+    const matchesUnion = selectedUnion === 'all' ||
+      (inst.union && inst.union.trim() === selectedUnion.trim());
 
-    return matchesSearch && matchesType && matchesDistrict;
+    return matchesSearch && matchesType && matchesDivision && matchesDistrict && Boolean(matchesUpazila) && Boolean(matchesUnion);
   });
+
+  const activeFilterSummary = [
+    selectedType !== 'all' ? (INSTITUTION_TYPES.find(t => t.id === selectedType)?.name_bn || selectedType) : 'সকল ধরন',
+    selectedDivision !== 'all' ? getDivisionNameBn(selectedDivision) : 'সমগ্র বাংলাদেশ',
+    selectedDistrict !== 'all' ? getDistrictNameBn(selectedDistrict, selectedDivision === 'all' ? undefined : selectedDivision) : null,
+    activeUpazilaObj ? activeUpazilaObj.name_bn : null,
+    selectedUnion !== 'all' ? selectedUnion : null
+  ].filter(Boolean).join(' · ');
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col">
@@ -82,10 +119,10 @@ export const PlatformLandingPage: React.FC = () => {
 
       {/* Hero Banner */}
       <section className="bg-gradient-to-b from-[#0a5c9e] to-[#074577] text-white py-12 md:py-16 px-4 md:px-6">
-        <div className="max-w-4xl mx-auto text-center space-y-4">
+        <div className="max-w-5xl mx-auto text-center space-y-4">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white/10 text-sky-200 backdrop-blur-xs">
             <Building className="w-3.5 h-3.5" />
-            বাংলাদেশ শিক্ষা প্ল্যাটফর্ম ডিরেক্টরি
+            বাংলাদেশ শিক্ষা প্ল্যাটফর্ম ডিরেক্টরি (৬৪ জেলা · ৪৯৭ উপজেলা · ৪,৫৪১ ইউনিয়ন)
           </span>
 
           <h1 className="text-3xl md:text-5xl font-bold tracking-tight text-white leading-tight">
@@ -96,44 +133,92 @@ export const PlatformLandingPage: React.FC = () => {
             একই প্ল্যাটফর্মে প্রতিটি শিক্ষা প্রতিষ্ঠানের স্বতন্ত্র ডিজিটাল পরিচয়, সার্বক্ষণিক নোটিশ বোর্ড, অনলাইন ভর্তি ও প্রশাসনিক নিয়ন্ত্রণ ব্যবস্থা।
           </p>
 
-          {/* Quick Search & Filters inside Hero */}
-          <div className="bg-white p-3 md:p-4 rounded-xl shadow-xl max-w-3xl mx-auto text-slate-800 text-xs mt-6 grid grid-cols-1 md:grid-cols-12 gap-3">
-            {/* Search Input */}
-            <div className="md:col-span-6 relative">
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="প্রতিষ্ঠানের নাম বা ঠিকানা দিয়ে খুঁজুন..."
-                className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0a5c9e]/20 focus:border-[#0a5c9e]"
-              />
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3 pointer-events-none" />
+          {/* Quick Search & Cascading Geo Filters inside Hero */}
+          <div className="bg-white p-3 md:p-4 rounded-xl shadow-xl max-w-4xl mx-auto text-slate-800 text-xs mt-6 space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+              <div className="md:col-span-8 relative">
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="প্রতিষ্ঠানের নাম, ঠিকানা, উপজেলা বা ইউনিয়ন দিয়ে খুঁজুন..."
+                  className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0a5c9e]/20 focus:border-[#0a5c9e]"
+                />
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3 pointer-events-none" />
+              </div>
+
+              <div className="md:col-span-4">
+                <select
+                  value={selectedType}
+                  onChange={(e) => setSelectedType(e.target.value)}
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0a5c9e]/20 focus:border-[#0a5c9e] text-slate-700"
+                >
+                  <option value="all">সকল ধরন (All Types)</option>
+                  {INSTITUTION_TYPES.map(t => (
+                    <option key={t.id} value={t.id}>{t.name_bn}</option>
+                  ))}
+                </select>
+              </div>
             </div>
 
-            {/* Type Filter */}
-            <div className="md:col-span-3">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <select
-                value={selectedType}
-                onChange={(e) => setSelectedType(e.target.value)}
-                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0a5c9e]/20 focus:border-[#0a5c9e] text-slate-700"
+                value={selectedDivision}
+                onChange={(e) => {
+                  setSelectedDivision(e.target.value);
+                  setSelectedDistrict('all');
+                  setSelectedUpazila('all');
+                  setSelectedUnion('all');
+                }}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0a5c9e]/20 focus:border-[#0a5c9e] text-slate-700"
               >
-                <option value="all">সকল ধরন (All Types)</option>
-                {INSTITUTION_TYPES.map(t => (
-                  <option key={t.id} value={t.id}>{t.name_bn}</option>
+                <option value="all">সকল বিভাগ</option>
+                {BD_DIVISIONS.map(d => (
+                  <option key={d.id} value={d.id}>{d.name_bn}</option>
                 ))}
               </select>
-            </div>
 
-            {/* District Filter */}
-            <div className="md:col-span-3">
               <select
                 value={selectedDistrict}
-                onChange={(e) => setSelectedDistrict(e.target.value)}
-                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0a5c9e]/20 focus:border-[#0a5c9e] text-slate-700"
+                onChange={(e) => {
+                  setSelectedDistrict(e.target.value);
+                  setSelectedUpazila('all');
+                  setSelectedUnion('all');
+                }}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0a5c9e]/20 focus:border-[#0a5c9e] text-slate-700"
               >
-                <option value="all">সকল জেলা (All Districts)</option>
-                {allDistricts.map(d => (
-                  <option key={d.id} value={d.id}>{d.name_bn} ({d.name_en})</option>
+                <option value="all">সকল জেলা</option>
+                {districts.map(d => (
+                  <option key={d.id} value={d.id}>{d.name_bn}</option>
+                ))}
+              </select>
+
+              <select
+                value={selectedUpazila}
+                onChange={(e) => {
+                  setSelectedUpazila(e.target.value);
+                  setSelectedUnion('all');
+                }}
+                disabled={selectedDistrict === 'all'}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0a5c9e]/20 focus:border-[#0a5c9e] text-slate-700 disabled:opacity-60"
+              >
+                <option value="all">সকল উপজেলা</option>
+                {upazilas.map(u => (
+                  <option key={u.id} value={u.name_bn}>{u.name_bn}</option>
+                ))}
+              </select>
+
+              <select
+                value={selectedUnion}
+                onChange={(e) => setSelectedUnion(e.target.value)}
+                disabled={selectedUpazila === 'all' || loadingUnions || unions.length === 0}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0a5c9e]/20 focus:border-[#0a5c9e] text-slate-700 disabled:opacity-60"
+              >
+                <option value="all">
+                  {loadingUnions ? 'ইউনিয়ন লোড হচ্ছে...' : 'সকল ইউনিয়ন'}
+                </option>
+                {unions.map(u => (
+                  <option key={u.id} value={u.name_bn}>{u.name_bn}</option>
                 ))}
               </select>
             </div>
@@ -143,17 +228,17 @@ export const PlatformLandingPage: React.FC = () => {
 
       {/* Main Directory Listing */}
       <main className="flex-1 max-w-7xl mx-auto w-full px-4 md:px-6 py-10 space-y-6">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-bold text-slate-900">
               নিবন্ধিত শিক্ষা প্রতিষ্ঠানসমূহ ({filtered.length})
             </h2>
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex items-center gap-2 text-xs flex-wrap">
             <span className="text-slate-400">ফিল্টার:</span>
             <span className="font-semibold text-[#0a5c9e]">
-              {selectedType !== 'all' ? selectedType : 'সকল টাইপ'} · {selectedDistrict !== 'all' ? selectedDistrict : 'সমগ্র বাংলাদেশ'}
+              {activeFilterSummary}
             </span>
           </div>
         </div>

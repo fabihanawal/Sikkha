@@ -7,17 +7,30 @@ import {
   getAllInstitutions,
   createInstitution,
   updateInstitutionSettings,
-  seedDemoDataToFirestore
+  seedDemoDataToFirestore,
+  getMembers,
+  saveMember,
+  deleteMember
 } from '../../lib/data-service';
 import {
   Institution,
   InstitutionModules,
   InstitutionPlan,
   InstitutionStatus,
-  InstitutionType
+  InstitutionType,
+  Member,
+  MemberRole
 } from '../../types';
 import { EDUCATION_BOARDS, INSTITUTION_TYPES } from '../../data/education-boards';
-import geoBd from '../../data/geo-bd.json';
+import {
+  BD_DIVISIONS,
+  getDistrictsByDivision,
+  getUpazilasByDistrict,
+  findUpazila,
+  getDivisionNameBn,
+  getDistrictNameBn,
+  useGeoUnions
+} from '../../lib/geo';
 import { InstitutionLogo } from '../../components/common/InstitutionLogo';
 import {
   ShieldCheck,
@@ -30,8 +43,21 @@ import {
   Save,
   Database,
   LogOut,
-  Lock
+  Lock,
+  Users,
+  UserPlus,
+  Trash2,
+  CheckCircle2,
+  XCircle
 } from 'lucide-react';
+
+const ROLE_LABELS: Record<MemberRole, string> = {
+  principal: 'প্রধান শিক্ষক / অ্যাডমিন (Principal)',
+  editor: 'সম্পাদক (Editor)',
+  teacher: 'শিক্ষক (Teacher)',
+  admission: 'ভর্তি কর্মকর্তা (Admission)',
+  accountant: 'হিসাবরক্ষক (Accountant)'
+};
 
 export const SuperAdminPage: React.FC = () => {
   const { showToast } = useInstitution();
@@ -44,7 +70,16 @@ export const SuperAdminPage: React.FC = () => {
   const [showCreate, setShowCreate] = useState(false);
   const [moduleModal, setModuleModal] = useState<Institution | null>(null);
 
-  // Create form state
+  // Per-institution admin team manager state
+  const [adminModalInst, setAdminModalInst] = useState<Institution | null>(null);
+  const [members, setMembers] = useState<Member[]>([]);
+  const [loadingMembers, setLoadingMembers] = useState(false);
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminName, setNewAdminName] = useState('');
+  const [newAdminRole, setNewAdminRole] = useState<MemberRole>('principal');
+  const [savingMember, setSavingMember] = useState(false);
+
+  // Create institution form state
   const [nameBn, setNameBn] = useState('');
   const [nameEn, setNameEn] = useState('');
   const [slug, setSlug] = useState('');
@@ -53,7 +88,13 @@ export const SuperAdminPage: React.FC = () => {
   const [eiin, setEiin] = useState('');
   const [division, setDivision] = useState('rajshahi');
   const [district, setDistrict] = useState('naogaon');
+  const [upazila, setUpazila] = useState('');
+  const [unionName, setUnionName] = useState('');
+  const [address, setAddress] = useState('');
+  const [phone, setPhone] = useState('');
+  const [principalName, setPrincipalName] = useState('');
   const [principalEmail, setPrincipalEmail] = useState('');
+  const [extraAdmins, setExtraAdmins] = useState<Array<{ email: string; name: string; role: MemberRole }>>([]);
   const [creating, setCreating] = useState(false);
 
   const canAccess = !isFirebaseConfigured || (Boolean(user) && isPlatformAdmin);
@@ -90,13 +131,101 @@ export const SuperAdminPage: React.FC = () => {
     }
   };
 
-  const districts = geoBd.divisions.find(d => d.id === division)?.districts || [];
+  const openAdminModal = async (inst: Institution) => {
+    setAdminModalInst(inst);
+    setNewAdminEmail('');
+    setNewAdminName('');
+    setNewAdminRole('principal');
+    setLoadingMembers(true);
+    try {
+      const list = await getMembers(inst.id);
+      setMembers(list);
+    } catch (err) {
+      console.error('Failed to load members:', err);
+      showToast('অ্যাডমিন তালিকা লোড করতে সমস্যা হয়েছে', 'error');
+      setMembers([]);
+    } finally {
+      setLoadingMembers(false);
+    }
+  };
+
+  const handleAddInstitutionAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminModalInst || !newAdminEmail.trim()) return;
+    setSavingMember(true);
+    try {
+      const emailKey = newAdminEmail.toLowerCase().trim();
+      const member: Member = {
+        email: emailKey,
+        name: newAdminName.trim() || emailKey.split('@')[0],
+        role: newAdminRole,
+        active: true,
+        created_at: new Date().toISOString()
+      };
+      await saveMember(adminModalInst.id, member);
+      const refreshed = await getMembers(adminModalInst.id);
+      setMembers(refreshed);
+      setNewAdminEmail('');
+      setNewAdminName('');
+      setNewAdminRole('principal');
+      showToast(`${adminModalInst.name_bn}-এ নতুন অ্যাডমিন (${emailKey}) যুক্ত হয়েছে`, 'success');
+    } catch (err) {
+      console.error(err);
+      showToast('অ্যাডমিন যুক্ত করতে সমস্যা হয়েছে', 'error');
+    } finally {
+      setSavingMember(false);
+    }
+  };
+
+  const handleUpdateMemberRole = async (member: Member, role: MemberRole) => {
+    if (!adminModalInst) return;
+    try {
+      await saveMember(adminModalInst.id, { ...member, role });
+      setMembers(prev => prev.map(m => m.email === member.email ? { ...m, role } : m));
+      showToast('ভূমিকা হালনাগাদ করা হয়েছে', 'success');
+    } catch {
+      showToast('ভূমিকা পরিবর্তনে সমস্যা হয়েছে', 'error');
+    }
+  };
+
+  const handleToggleMemberActive = async (member: Member) => {
+    if (!adminModalInst) return;
+    try {
+      const active = !member.active;
+      await saveMember(adminModalInst.id, { ...member, active });
+      setMembers(prev => prev.map(m => m.email === member.email ? { ...m, active } : m));
+      showToast(active ? 'অ্যাডমিন সক্রিয় করা হয়েছে' : 'অ্যাডমিন নিষ্ক্রিয় করা হয়েছে', 'success');
+    } catch {
+      showToast('অবস্থা পরিবর্তনে সমস্যা হয়েছে', 'error');
+    }
+  };
+
+  const handleRemoveMember = async (member: Member) => {
+    if (!adminModalInst) return;
+    try {
+      await deleteMember(adminModalInst.id, member.email);
+      setMembers(prev => prev.filter(m => m.email !== member.email));
+      showToast(`${member.email} তালিকা থেকে সরানো হয়েছে`, 'success');
+    } catch {
+      showToast('সদস্য অপসারণে সমস্যা হয়েছে', 'error');
+    }
+  };
+
+  // Cascading geo lists for create wizard
+  const districts = getDistrictsByDivision(division);
+  const upazilas = getUpazilasByDistrict(district, division);
+  const selectedUpazilaObj = findUpazila(upazila, district, division);
+  const { unions, loading: loadingUnions } = useGeoUnions(selectedUpazilaObj?.id);
 
   const filtered = institutions.filter(i => {
     const matchStatus = statusFilter === 'all' || i.status === statusFilter;
-    const matchQ = !search.trim() ||
-      i.name_bn.toLowerCase().includes(search.toLowerCase()) ||
-      i.slug.toLowerCase().includes(search.toLowerCase());
+    const q = search.toLowerCase().trim();
+    const matchQ = !q ||
+      i.name_bn.toLowerCase().includes(q) ||
+      (i.name_en && i.name_en.toLowerCase().includes(q)) ||
+      (i.upazila && i.upazila.toLowerCase().includes(q)) ||
+      (i.union && i.union.toLowerCase().includes(q)) ||
+      i.slug.toLowerCase().includes(q);
     return matchStatus && matchQ;
   });
 
@@ -105,6 +234,13 @@ export const SuperAdminPage: React.FC = () => {
     if (!nameBn.trim() || !slug.trim() || !principalEmail.trim()) return;
     setCreating(true);
     try {
+      const computedAddress = address.trim() || [
+        unionName.trim(),
+        selectedUpazilaObj?.name_bn || upazila.trim(),
+        getDistrictNameBn(district, division),
+        getDivisionNameBn(division)
+      ].filter(Boolean).join(', ');
+
       await createInstitution(
         {
           slug: slug.toLowerCase().trim(),
@@ -112,12 +248,14 @@ export const SuperAdminPage: React.FC = () => {
           name_en: nameEn.trim(),
           type,
           board,
-          eiin,
+          eiin: eiin.trim(),
           division,
           district,
-          address: `${district}, ${division}`,
-          phone: '01700000000',
-          email: principalEmail.trim(),
+          upazila: selectedUpazilaObj?.name_bn || upazila.trim() || undefined,
+          union: unionName.trim() || undefined,
+          address: computedAddress,
+          phone: phone.trim() || '01700000000',
+          email: principalEmail.toLowerCase().trim(),
           status: 'active',
           plan: 'standard',
           theme: {
@@ -138,14 +276,23 @@ export const SuperAdminPage: React.FC = () => {
             services: true
           }
         },
-        principalEmail.trim()
+        principalEmail.trim(),
+        principalName.trim() || 'প্রতিষ্ঠান প্রধান (Principal)',
+        extraAdmins.filter(a => a.email.trim())
       );
-      showToast('নতুন প্রতিষ্ঠান সফলভাবে তৈরি হয়েছে', 'success');
+      showToast('নতুন প্রতিষ্ঠান ও আলাদা অ্যাডমিন সফলভাবে যুক্ত হয়েছে', 'success');
       setShowCreate(false);
       setNameBn('');
       setNameEn('');
       setSlug('');
+      setEiin('');
+      setUpazila('');
+      setUnionName('');
+      setAddress('');
+      setPhone('');
+      setPrincipalName('');
       setPrincipalEmail('');
+      setExtraAdmins([]);
       load();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'তৈরি করতে সমস্যা হয়েছে', 'error');
@@ -176,6 +323,18 @@ export const SuperAdminPage: React.FC = () => {
     setModuleModal({ ...moduleModal, modules: updatedModules });
     showToast('মডিউল সেটিংস সংরক্ষণ করা হয়েছে', 'success');
     load();
+  };
+
+  const addExtraAdminRow = () => {
+    setExtraAdmins(prev => [...prev, { email: '', name: '', role: 'editor' }]);
+  };
+
+  const updateExtraAdminRow = (index: number, patch: Partial<{ email: string; name: string; role: MemberRole }>) => {
+    setExtraAdmins(prev => prev.map((row, idx) => idx === index ? { ...row, ...patch } : row));
+  };
+
+  const removeExtraAdminRow = (index: number) => {
+    setExtraAdmins(prev => prev.filter((_, idx) => idx !== index));
   };
 
   if (isFirebaseConfigured && authLoading) {
@@ -320,7 +479,7 @@ export const SuperAdminPage: React.FC = () => {
               <input
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                placeholder="প্রতিষ্ঠান খুঁজুন..."
+                placeholder="প্রতিষ্ঠান, উপজেলা বা ইউনিয়ন খুঁজুন..."
                 className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
               />
             </div>
@@ -356,43 +515,340 @@ export const SuperAdminPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Create Modal */}
+        {/* Create Institution Wizard */}
         {showCreate && (
-          <form onSubmit={handleCreate} className="bg-white rounded-xl border border-slate-200 p-6 space-y-4 text-xs shadow-sm">
+          <form onSubmit={handleCreate} className="bg-white rounded-xl border border-slate-200 p-6 space-y-5 text-xs shadow-sm">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h2 className="text-base font-bold text-slate-900">নতুন প্রতিষ্ঠান তৈরি উইজার্ড</h2>
-              <button type="button" onClick={() => setShowCreate(false)}><X className="w-5 h-5 text-slate-400" /></button>
+              <div>
+                <h2 className="text-base font-bold text-slate-900">নতুন শিক্ষা প্রতিষ্ঠান তৈরি উইজার্ড</h2>
+                <p className="text-[11px] text-slate-500 mt-0.5">সকল বিভাগ, ৬৪ জেলা, ৪৯৭ উপজেলা ও ৪,৫৪১ ইউনিয়ন থেকে অবস্থান এবং প্রতিষ্ঠানের আলাদা অ্যাডমিন নির্ধারণ করুন।</p>
+              </div>
+              <button type="button" onClick={() => setShowCreate(false)}><X className="w-5 h-5 text-slate-400 hover:text-slate-700" /></button>
             </div>
+
+            {/* Basic Info */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <input value={nameBn} onChange={e => setNameBn(e.target.value)} placeholder="প্রতিষ্ঠানের নাম (বাংলা) *" required className="px-3 py-2 border border-slate-300 rounded-lg" />
-              <input value={nameEn} onChange={e => {
-                setNameEn(e.target.value);
-                if (!slug) setSlug(e.target.value.toLowerCase().trim().replace(/[^a-z0-9\s-]/g, '').replace(/\s+/g, '-'));
-              }} placeholder="Institution Name (EN)" className="px-3 py-2 border border-slate-300 rounded-lg" />
-              <input value={slug} onChange={e => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))} placeholder="url-slug *" required className="px-3 py-2 border border-slate-300 rounded-lg font-mono" />
-              <select value={type} onChange={e => setType(e.target.value as InstitutionType)} className="px-3 py-2 border border-slate-300 rounded-lg">
-                {INSTITUTION_TYPES.map(t => <option key={t.id} value={t.id}>{t.name_bn}</option>)}
-              </select>
-              <select value={board} onChange={e => setBoard(e.target.value)} className="px-3 py-2 border border-slate-300 rounded-lg">
-                {EDUCATION_BOARDS.map(b => <option key={b.id} value={b.id}>{b.name_bn}</option>)}
-              </select>
-              <input value={eiin} onChange={e => setEiin(e.target.value)} placeholder="EIIN নম্বর" className="px-3 py-2 border border-slate-300 rounded-lg font-mono" />
-              <select value={division} onChange={e => { setDivision(e.target.value); setDistrict(''); }} className="px-3 py-2 border border-slate-300 rounded-lg">
-                {geoBd.divisions.map(d => <option key={d.id} value={d.id}>{d.name_bn}</option>)}
-              </select>
-              <select value={district} onChange={e => setDistrict(e.target.value)} className="px-3 py-2 border border-slate-300 rounded-lg">
-                <option value="">জেলা নির্বাচন করুন</option>
-                {districts.map(d => <option key={d.id} value={d.id}>{d.name_bn}</option>)}
-              </select>
-              <input type="email" value={principalEmail} onChange={e => setPrincipalEmail(e.target.value)} placeholder="প্রধান শিক্ষকের ইমেইল *" required className="px-3 py-2 border border-slate-300 rounded-lg" />
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-700">প্রতিষ্ঠানের নাম (বাংলা) *</span>
+                <input value={nameBn} onChange={e => setNameBn(e.target.value)} placeholder="যেমন: আদর্শ উচ্চ বিদ্যালয়" required className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-700">Institution Name (EN)</span>
+                <input value={nameEn} onChange={e => {
+                  setNameEn(e.target.value);
+                  if (!slug) setSlug(e.target.value.toLowerCase().trim().replace(/[^a-z0-9\s-]/g, '').replace(/\s+/g, '-'));
+                }} placeholder="e.g. Adarsha High School" className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-700">URL স্লাগ *</span>
+                <input value={slug} onChange={e => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))} placeholder="adarsha-high-school" required className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono" />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-700">প্রতিষ্ঠানের ধরন</span>
+                <select value={type} onChange={e => setType(e.target.value as InstitutionType)} className="w-full px-3 py-2 border border-slate-300 rounded-lg">
+                  {INSTITUTION_TYPES.map(t => <option key={t.id} value={t.id}>{t.name_bn}</option>)}
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-700">শিক্ষা বোর্ড</span>
+                <select value={board} onChange={e => setBoard(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg">
+                  {EDUCATION_BOARDS.map(b => <option key={b.id} value={b.id}>{b.name_bn}</option>)}
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-700">EIIN নম্বর</span>
+                <input value={eiin} onChange={e => setEiin(e.target.value)} placeholder="123456" className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono" />
+              </label>
             </div>
+
+            {/* Cascading Location */}
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3">
+              <h3 className="font-bold text-slate-800">অবস্থান (বিভাগ → জেলা → উপজেলা → ইউনিয়ন)</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <label className="space-y-1">
+                  <span className="font-medium text-slate-600">বিভাগ *</span>
+                  <select
+                    value={division}
+                    onChange={e => {
+                      setDivision(e.target.value);
+                      setDistrict('');
+                      setUpazila('');
+                      setUnionName('');
+                    }}
+                    required
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg"
+                  >
+                    <option value="">বিভাগ নির্বাচন করুন</option>
+                    {BD_DIVISIONS.map(d => <option key={d.id} value={d.id}>{d.name_bn}</option>)}
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="font-medium text-slate-600">জেলা *</span>
+                  <select
+                    value={district}
+                    onChange={e => {
+                      setDistrict(e.target.value);
+                      setUpazila('');
+                      setUnionName('');
+                    }}
+                    disabled={!division}
+                    required
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg disabled:opacity-60"
+                  >
+                    <option value="">জেলা নির্বাচন করুন</option>
+                    {districts.map(d => <option key={d.id} value={d.id}>{d.name_bn} ({d.name_en})</option>)}
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="font-medium text-slate-600">উপজেলা *</span>
+                  <select
+                    value={upazila}
+                    onChange={e => {
+                      setUpazila(e.target.value);
+                      setUnionName('');
+                    }}
+                    disabled={!district}
+                    required
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg disabled:opacity-60"
+                  >
+                    <option value="">উপজেলা নির্বাচন করুন</option>
+                    {upazilas.map(u => (
+                      <option key={u.id} value={u.name_bn}>
+                        {u.name_bn} ({u.name_en})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="font-medium text-slate-600">ইউনিয়ন / পৌরসভা</span>
+                  {selectedUpazilaObj && unions.length === 0 && !loadingUnions ? (
+                    <input
+                      value={unionName}
+                      onChange={e => setUnionName(e.target.value)}
+                      placeholder="পৌরসভা / ওয়ার্ড লিখুন (ঐচ্ছিক)"
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg"
+                    />
+                  ) : (
+                    <select
+                      value={unionName}
+                      onChange={e => setUnionName(e.target.value)}
+                      disabled={!selectedUpazilaObj || loadingUnions}
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg disabled:opacity-60"
+                    >
+                      <option value="">
+                        {loadingUnions ? 'ইউনিয়ন লোড হচ্ছে...' : 'ইউনিয়ন নির্বাচন করুন (ঐচ্ছিক)'}
+                      </option>
+                      {unions.map(u => (
+                        <option key={u.id} value={u.name_bn}>
+                          {u.name_bn} ({u.name_en})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </label>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <input value={address} onChange={e => setAddress(e.target.value)} placeholder="বিস্তারিত ঠিকানা (ফাঁকা রাখলে ইউনিয়ন/উপজেলা/জেলা থেকে তৈরি হবে)" className="px-3 py-2 bg-white border border-slate-300 rounded-lg" />
+                <input value={phone} onChange={e => setPhone(e.target.value)} placeholder="প্রতিষ্ঠানের ফোন নম্বর (যেমন: 017XXXXXXXX)" className="px-3 py-2 bg-white border border-slate-300 rounded-lg font-mono" />
+              </div>
+            </div>
+
+            {/* Dedicated Institution Admins */}
+            <div className="bg-sky-50/70 border border-sky-200 rounded-lg p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h3 className="font-bold text-[#0a5c9e] flex items-center gap-1.5">
+                    <UserPlus className="w-4 h-4" /> প্রতিষ্ঠানের আলাদা অ্যাডমিন নির্ধারণ
+                  </h3>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
+                    এই ইমেইলগুলো দিয়ে গুগল বা ইমেইল/পাসওয়ার্ডে লগইন করলে শুধু এই প্রতিষ্ঠানের অ্যাডমিন প্যানেলে প্রবেশাধিকার পাওয়া যাবে।
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={addExtraAdminRow}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white border border-sky-300 text-[#0a5c9e] font-semibold rounded-md hover:bg-sky-50"
+                >
+                  <Plus className="w-3.5 h-3.5" /> আরও অ্যাডমিন যোগ করুন
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <label className="space-y-1">
+                  <span className="font-medium text-slate-700">প্রধান অ্যাডমিন / অধ্যক্ষের নাম</span>
+                  <input value={principalName} onChange={e => setPrincipalName(e.target.value)} placeholder="যেমন: মোঃ আব্দুর রহমান" className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg" />
+                </label>
+                <label className="space-y-1 md:col-span-2">
+                  <span className="font-medium text-slate-700">প্রধান অ্যাডমিন / অধ্যক্ষের ইমেইল *</span>
+                  <input type="email" value={principalEmail} onChange={e => setPrincipalEmail(e.target.value)} placeholder="principal@school.edu.bd" required className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg" />
+                </label>
+              </div>
+
+              {extraAdmins.map((row, idx) => (
+                <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 pt-2 border-t border-sky-200/70 items-center">
+                  <input
+                    value={row.name}
+                    onChange={e => updateExtraAdminRow(idx, { name: e.target.value })}
+                    placeholder="নাম (যেমন: সহকারী অ্যাডমিন)"
+                    className="md:col-span-3 px-3 py-2 bg-white border border-slate-300 rounded-lg"
+                  />
+                  <input
+                    type="email"
+                    value={row.email}
+                    onChange={e => updateExtraAdminRow(idx, { email: e.target.value })}
+                    placeholder="অ্যাডমিনের ইমেইল *"
+                    className="md:col-span-5 px-3 py-2 bg-white border border-slate-300 rounded-lg"
+                  />
+                  <select
+                    value={row.role}
+                    onChange={e => updateExtraAdminRow(idx, { role: e.target.value as MemberRole })}
+                    className="md:col-span-3 px-3 py-2 bg-white border border-slate-300 rounded-lg"
+                  >
+                    {(Object.keys(ROLE_LABELS) as MemberRole[]).map(r => (
+                      <option key={r} value={r}>{ROLE_LABELS[r]}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => removeExtraAdminRow(idx)}
+                    className="md:col-span-1 p-2 text-rose-600 hover:bg-rose-50 rounded-lg flex items-center justify-center"
+                    aria-label="মুছে ফেলুন"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
               <button type="button" onClick={() => setShowCreate(false)} className="px-4 py-2 border border-slate-300 rounded-lg">বাতিল</button>
-              <button type="submit" disabled={creating} className="inline-flex items-center gap-1.5 bg-[#0a5c9e] text-white px-4 py-2 rounded-lg font-semibold">
-                <Save className="w-3.5 h-3.5" /> তৈরি করুন
+              <button type="submit" disabled={creating} className="inline-flex items-center gap-1.5 bg-[#0a5c9e] hover:bg-[#084b81] disabled:opacity-60 text-white px-4 py-2 rounded-lg font-semibold">
+                <Save className="w-3.5 h-3.5" /> {creating ? 'তৈরি হচ্ছে...' : 'প্রতিষ্ঠান ও অ্যাডমিন তৈরি করুন'}
               </button>
             </div>
           </form>
+        )}
+
+        {/* Per-Institution Admin Team Manager Modal */}
+        {adminModalInst && (
+          <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-5 text-xs shadow-sm">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Users className="w-5 h-5 text-[#0a5c9e]" />
+                  প্রতিষ্ঠানের অ্যাডমিন ব্যবস্থাপনা — {adminModalInst.name_bn}
+                </h2>
+                <p className="text-[11px] text-slate-500 mt-0.5 font-mono">/{adminModalInst.slug}</p>
+              </div>
+              <button type="button" onClick={() => setAdminModalInst(null)}><X className="w-5 h-5 text-slate-400 hover:text-slate-700" /></button>
+            </div>
+
+            {/* Add New Separate Admin Form */}
+            <form onSubmit={handleAddInstitutionAdmin} className="bg-sky-50/70 border border-sky-200 rounded-lg p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              <label className="md:col-span-3 space-y-1">
+                <span className="font-semibold text-slate-700">নাম</span>
+                <input
+                  value={newAdminName}
+                  onChange={e => setNewAdminName(e.target.value)}
+                  placeholder="অ্যাডমিনের নাম"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg"
+                />
+              </label>
+              <label className="md:col-span-4 space-y-1">
+                <span className="font-semibold text-slate-700">ইমেইল *</span>
+                <input
+                  type="email"
+                  required
+                  value={newAdminEmail}
+                  onChange={e => setNewAdminEmail(e.target.value)}
+                  placeholder="admin@institution.edu.bd"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg"
+                />
+              </label>
+              <label className="md:col-span-3 space-y-1">
+                <span className="font-semibold text-slate-700">ভূমিকা</span>
+                <select
+                  value={newAdminRole}
+                  onChange={e => setNewAdminRole(e.target.value as MemberRole)}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg"
+                >
+                  {(Object.keys(ROLE_LABELS) as MemberRole[]).map(r => (
+                    <option key={r} value={r}>{ROLE_LABELS[r]}</option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="submit"
+                disabled={savingMember}
+                className="md:col-span-2 inline-flex items-center justify-center gap-1.5 bg-[#0a5c9e] hover:bg-[#084b81] disabled:opacity-60 text-white font-semibold py-2 px-3 rounded-lg"
+              >
+                <UserPlus className="w-4 h-4" /> যুক্ত করুন
+              </button>
+            </form>
+
+            {/* Current Admins Table */}
+            <div className="border border-slate-200 rounded-lg overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <tr>
+                    <th className="p-3 font-semibold">নাম ও ইমেইল</th>
+                    <th className="p-3 font-semibold">ভূমিকা (Role)</th>
+                    <th className="p-3 font-semibold">অবস্থা</th>
+                    <th className="p-3 font-semibold text-right">পদক্ষেপ</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {loadingMembers ? (
+                    <tr><td colSpan={4} className="p-6 text-center text-slate-500">তালিকা লোড হচ্ছে...</td></tr>
+                  ) : members.length === 0 ? (
+                    <tr><td colSpan={4} className="p-6 text-center text-slate-500">এই প্রতিষ্ঠানে এখনো কোনো আলাদা অ্যাডমিন যুক্ত করা হয়নি।</td></tr>
+                  ) : members.map(m => (
+                    <tr key={m.email} className="hover:bg-slate-50/70">
+                      <td className="p-3">
+                        <p className="font-semibold text-slate-900">{m.name}</p>
+                        <p className="text-[11px] font-mono text-slate-500">{m.email}</p>
+                      </td>
+                      <td className="p-3">
+                        <select
+                          value={m.role}
+                          onChange={e => handleUpdateMemberRole(m, e.target.value as MemberRole)}
+                          className="px-2 py-1 border border-slate-200 rounded bg-white font-medium"
+                        >
+                          {(Object.keys(ROLE_LABELS) as MemberRole[]).map(r => (
+                            <option key={r} value={r}>{ROLE_LABELS[r]}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="p-3">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleMemberActive(m)}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded font-semibold ${
+                            m.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          {m.active ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
+                          {m.active ? 'সক্রিয়' : 'নিষ্ক্রিয়'}
+                        </button>
+                      </td>
+                      <td className="p-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveMember(m)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-rose-600 hover:bg-rose-50 rounded font-medium"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> অপসারণ
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         )}
 
         {/* Module Toggle Modal */}
@@ -422,7 +878,7 @@ export const SuperAdminPage: React.FC = () => {
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
               <tr>
-                <th className="p-3.5 font-semibold">প্রতিষ্ঠান</th>
+                <th className="p-3.5 font-semibold">প্রতিষ্ঠান ও অবস্থান</th>
                 <th className="p-3.5 font-semibold">স্লাগ</th>
                 <th className="p-3.5 font-semibold">প্ল্যান</th>
                 <th className="p-3.5 font-semibold">অবস্থা</th>
@@ -442,61 +898,77 @@ export const SuperAdminPage: React.FC = () => {
                     কোনো প্রতিষ্ঠান পাওয়া যায়নি। শুরু করতে "নমুনা ডেটা ফায়ারবেসে যুক্ত করুন" অথবা "নতুন প্রতিষ্ঠান যুক্ত করুন" বাটনে ক্লিক করুন।
                   </td>
                 </tr>
-              ) : filtered.map(inst => (
-                <tr key={inst.id} className="hover:bg-slate-50/70">
-                  <td className="p-3.5 flex items-center gap-2.5">
-                    <InstitutionLogo name={inst.name_bn} logoUrl={inst.logo_url} size="sm" />
-                    <div>
-                      <p className="font-bold text-slate-900">{inst.name_bn}</p>
-                      <p className="text-[11px] text-slate-500">{inst.type} · {inst.district}</p>
-                    </div>
-                  </td>
-                  <td className="p-3.5 font-mono text-slate-600">/{inst.slug}</td>
-                  <td className="p-3.5">
-                    <select
-                      value={inst.plan}
-                      onChange={e => changePlan(inst, e.target.value as InstitutionPlan)}
-                      className="px-2 py-1 border border-slate-200 rounded bg-slate-50 font-medium"
-                    >
-                      <option value="basic">basic</option>
-                      <option value="standard">standard</option>
-                      <option value="premium">premium</option>
-                    </select>
-                  </td>
-                  <td className="p-3.5">
-                    <select
-                      value={inst.status}
-                      onChange={e => changeStatus(inst, e.target.value as InstitutionStatus)}
-                      className="px-2 py-1 border border-slate-200 rounded bg-slate-50 font-semibold"
-                    >
-                      <option value="active">active</option>
-                      <option value="draft">draft</option>
-                      <option value="suspended">suspended</option>
-                    </select>
-                  </td>
-                  <td className="p-3.5 text-right space-x-2 whitespace-nowrap">
-                    <button
-                      onClick={() => setModuleModal(inst)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 border border-slate-200 rounded hover:bg-slate-50 font-medium text-slate-700"
-                    >
-                      <Settings className="w-3.5 h-3.5" /> মডিউল
-                    </button>
-                    <Link
-                      to={`/admin/${inst.slug}`}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-sky-50 text-[#0a5c9e] rounded hover:bg-sky-100 font-semibold"
-                    >
-                      অ্যাডমিন
-                    </Link>
-                    <Link
-                      to={`/${inst.slug}`}
-                      target="_blank"
-                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 text-slate-700 rounded hover:bg-slate-200 font-semibold"
-                    >
-                      <ExternalLink className="w-3 h-3" /> সাইট
-                    </Link>
-                  </td>
-                </tr>
-              ))}
+              ) : filtered.map(inst => {
+                const locationText = [
+                  inst.union,
+                  inst.upazila,
+                  getDistrictNameBn(inst.district, inst.division)
+                ].filter(Boolean).join(', ');
+
+                return (
+                  <tr key={inst.id} className="hover:bg-slate-50/70">
+                    <td className="p-3.5 flex items-center gap-2.5">
+                      <InstitutionLogo name={inst.name_bn} logoUrl={inst.logo_url} size="sm" />
+                      <div>
+                        <p className="font-bold text-slate-900">{inst.name_bn}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {INSTITUTION_TYPES.find(t => t.id === inst.type)?.name_bn || inst.type} · {locationText}
+                        </p>
+                      </div>
+                    </td>
+                    <td className="p-3.5 font-mono text-slate-600">/{inst.slug}</td>
+                    <td className="p-3.5">
+                      <select
+                        value={inst.plan}
+                        onChange={e => changePlan(inst, e.target.value as InstitutionPlan)}
+                        className="px-2 py-1 border border-slate-200 rounded bg-slate-50 font-medium"
+                      >
+                        <option value="basic">basic</option>
+                        <option value="standard">standard</option>
+                        <option value="premium">premium</option>
+                      </select>
+                    </td>
+                    <td className="p-3.5">
+                      <select
+                        value={inst.status}
+                        onChange={e => changeStatus(inst, e.target.value as InstitutionStatus)}
+                        className="px-2 py-1 border border-slate-200 rounded bg-slate-50 font-semibold"
+                      >
+                        <option value="active">active</option>
+                        <option value="draft">draft</option>
+                        <option value="suspended">suspended</option>
+                      </select>
+                    </td>
+                    <td className="p-3.5 text-right space-x-1.5 whitespace-nowrap">
+                      <button
+                        onClick={() => openAdminModal(inst)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded hover:bg-indigo-100 font-semibold"
+                      >
+                        <Users className="w-3.5 h-3.5" /> অ্যাডমিন টিম
+                      </button>
+                      <button
+                        onClick={() => setModuleModal(inst)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 border border-slate-200 rounded hover:bg-slate-50 font-medium text-slate-700"
+                      >
+                        <Settings className="w-3.5 h-3.5" /> মডিউল
+                      </button>
+                      <Link
+                        to={`/admin/${inst.slug}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-sky-50 text-[#0a5c9e] rounded hover:bg-sky-100 font-semibold"
+                      >
+                        প্যানেল
+                      </Link>
+                      <Link
+                        to={`/${inst.slug}`}
+                        target="_blank"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 text-slate-700 rounded hover:bg-slate-200 font-semibold"
+                      >
+                        <ExternalLink className="w-3 h-3" /> সাইট
+                      </Link>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

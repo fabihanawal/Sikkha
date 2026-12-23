@@ -2,7 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { useInstitution } from '../../context/InstitutionContext';
 import { updateInstitutionSettings } from '../../lib/data-service';
 import { Institution } from '../../types';
-import geoBd from '../../data/geo-bd.json';
+import {
+  BD_DIVISIONS,
+  getDistrictsByDivision,
+  getUpazilasByDistrict,
+  findUpazila,
+  useGeoUnions
+} from '../../lib/geo';
 import { EDUCATION_BOARDS } from '../../data/education-boards';
 import { Save } from 'lucide-react';
 
@@ -15,12 +21,12 @@ export const AdminSettingsPage: React.FC = () => {
     if (institution) setForm(institution);
   }, [institution]);
 
-  if (!form) return null;
+  const districts = getDistrictsByDivision(form?.division);
+  const upazilas = getUpazilasByDistrict(form?.district, form?.division);
+  const selectedUpazila = findUpazila(form?.upazila, form?.district, form?.division);
+  const { unions, loading: loadingUnions } = useGeoUnions(selectedUpazila?.id);
 
-  const selectedDiv = geoBd.divisions.find(d => d.id === form.division);
-  const districts = selectedDiv?.districts || [];
-  const selectedDist = districts.find(d => d.id === form.district);
-  const upazilas = selectedDist?.upazilas || [];
+  if (!form) return null;
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -35,6 +41,7 @@ export const AdminSettingsPage: React.FC = () => {
         division: form.division,
         district: form.district,
         upazila: form.upazila,
+        union: form.union,
         address: form.address,
         phone: form.phone,
         email: form.email,
@@ -81,20 +88,55 @@ export const AdminSettingsPage: React.FC = () => {
             {EDUCATION_BOARDS.map(b => <option key={b.id} value={b.id}>{b.name_bn}</option>)}
           </select>
           <input value={form.logo_url || ''} onChange={e => setForm({ ...form, logo_url: e.target.value })} placeholder="লোগো URL" className="px-3 py-2 border border-slate-300 rounded-lg font-mono" />
-          <select value={form.division} onChange={e => setForm({ ...form, division: e.target.value, district: '', upazila: '' })} className="px-3 py-2 border border-slate-300 rounded-lg">
-            {geoBd.divisions.map(d => <option key={d.id} value={d.id}>{d.name_bn}</option>)}
+          <select
+            value={form.division}
+            onChange={e => setForm({ ...form, division: e.target.value, district: '', upazila: '', union: '' })}
+            className="px-3 py-2 border border-slate-300 rounded-lg"
+          >
+            <option value="">বিভাগ নির্বাচন করুন</option>
+            {BD_DIVISIONS.map(d => <option key={d.id} value={d.id}>{d.name_bn}</option>)}
           </select>
-          <select value={form.district} onChange={e => setForm({ ...form, district: e.target.value, upazila: '' })} className="px-3 py-2 border border-slate-300 rounded-lg">
+          <select
+            value={form.district}
+            onChange={e => setForm({ ...form, district: e.target.value, upazila: '', union: '' })}
+            disabled={!form.division}
+            className="px-3 py-2 border border-slate-300 rounded-lg disabled:bg-slate-50"
+          >
             <option value="">জেলা নির্বাচন করুন</option>
-            {districts.map(d => <option key={d.id} value={d.id}>{d.name_bn}</option>)}
+            {districts.map(d => <option key={d.id} value={d.id}>{d.name_bn} ({d.name_en})</option>)}
           </select>
-          <select value={form.upazila || ''} onChange={e => setForm({ ...form, upazila: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg">
+          <select
+            value={selectedUpazila?.name_bn || form.upazila || ''}
+            onChange={e => setForm({ ...form, upazila: e.target.value, union: '' })}
+            disabled={!form.district}
+            className="px-3 py-2 border border-slate-300 rounded-lg disabled:bg-slate-50"
+          >
             <option value="">উপজেলা নির্বাচন করুন</option>
-            {upazilas.map(u => <option key={u} value={u}>{u}</option>)}
+            {upazilas.map(u => <option key={u.id} value={u.name_bn}>{u.name_bn} ({u.name_en})</option>)}
           </select>
+          {selectedUpazila && unions.length === 0 && !loadingUnions ? (
+            <input
+              value={form.union || ''}
+              onChange={e => setForm({ ...form, union: e.target.value })}
+              placeholder="ইউনিয়ন / পৌরসভা / ওয়ার্ড (ঐচ্ছিক)"
+              className="px-3 py-2 border border-slate-300 rounded-lg"
+            />
+          ) : (
+            <select
+              value={form.union || ''}
+              onChange={e => setForm({ ...form, union: e.target.value })}
+              disabled={!selectedUpazila || loadingUnions}
+              className="px-3 py-2 border border-slate-300 rounded-lg disabled:bg-slate-50"
+            >
+              <option value="">
+                {loadingUnions ? 'ইউনিয়ন লোড হচ্ছে...' : 'ইউনিয়ন নির্বাচন করুন (ঐচ্ছিক)'}
+              </option>
+              {unions.map(u => <option key={u.id} value={u.name_bn}>{u.name_bn} ({u.name_en})</option>)}
+            </select>
+          )}
           <input value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="ফোন নম্বর" className="px-3 py-2 border border-slate-300 rounded-lg font-mono" />
           <input value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} placeholder="ইমেইল" className="px-3 py-2 border border-slate-300 rounded-lg" />
-          <input value={form.address} onChange={e => setForm({ ...form, address: e.target.value })} placeholder="ঠিকানা" className="px-3 py-2 border border-slate-300 rounded-lg" />
+          <input value={form.address} onChange={e => setForm({ ...form, address: e.target.value })} placeholder="ঠিকানা" className="px-3 py-2 border border-slate-300 rounded-lg md:col-span-2" />
         </div>
       </div>
 

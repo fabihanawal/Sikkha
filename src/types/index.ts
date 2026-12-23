@@ -34,6 +34,7 @@ export interface Institution {
   division: string;
   district: string;
   upazila?: string;
+  union?: string;
   address: string;
   phone: string;
   email: string;

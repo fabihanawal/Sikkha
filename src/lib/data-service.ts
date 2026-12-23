@@ -980,6 +980,21 @@ export async function saveMember(institutionId: string, member: Member): Promise
   await writeAuditLog(institutionId, 'update', 'members', emailKey, `টিম সদস্য: ${member.email} (${member.role})`);
 }
 
+export async function deleteMember(institutionId: string, email: string): Promise<void> {
+  const emailKey = email.toLowerCase().trim();
+  if (isFirebaseConfigured && db) {
+    const path = `institutions/${institutionId}/members/${emailKey}`;
+    try {
+      await deleteDoc(doc(db, 'institutions', institutionId, 'members', emailKey));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path);
+    }
+  }
+  const existing = getLocalData<Member>(institutionId, 'members', DEMO_MEMBERS);
+  saveLocalData(institutionId, 'members', existing.filter(m => m.email.toLowerCase() !== emailKey));
+  await writeAuditLog(institutionId, 'delete', 'members', emailKey, `টিম সদস্য অপসারণ: ${emailKey}`);
+}
+
 // --- Custom Pages ---
 export async function getCustomPages(institutionId: string, publishedOnly = true): Promise<CustomPage[]> {
   if (isFirebaseConfigured && db && !isUnseededDemoInstitution(institutionId)) {
@@ -1122,10 +1137,37 @@ export async function getAllInstitutions(activeOnly = false): Promise<Institutio
 
 export async function createInstitution(
   instData: Omit<Institution, 'id'>,
-  initialPrincipalEmail: string
+  initialPrincipalEmail: string,
+  initialPrincipalName = 'প্রতিষ্ঠান প্রধান (Principal)',
+  extraAdmins: Array<{ email: string; name: string; role: Member['role'] }> = []
 ): Promise<Institution> {
   const id = `inst-${Date.now()}`;
   const cleanSlug = instData.slug.toLowerCase().trim();
+  const primaryEmail = initialPrincipalEmail.toLowerCase().trim();
+
+  const initialMembers: Member[] = [
+    {
+      email: primaryEmail,
+      name: initialPrincipalName.trim() || 'প্রতিষ্ঠান প্রধান (Principal)',
+      role: 'principal',
+      active: true,
+      created_at: new Date().toISOString()
+    }
+  ];
+
+  const seenEmails = new Set<string>([primaryEmail]);
+  for (const adm of extraAdmins) {
+    const emailKey = adm.email.toLowerCase().trim();
+    if (!emailKey || seenEmails.has(emailKey)) continue;
+    seenEmails.add(emailKey);
+    initialMembers.push({
+      email: emailKey,
+      name: adm.name.trim() || emailKey,
+      role: adm.role,
+      active: true,
+      created_at: new Date().toISOString()
+    });
+  }
 
   const newInstitution: Institution = {
     ...instData,
@@ -1151,14 +1193,12 @@ export async function createInstitution(
           created_at: serverTimestamp(),
           updated_at: serverTimestamp()
         });
-        // Initial Principal member
-        txn.set(doc(firestoreDb, 'institutions', id, 'members', initialPrincipalEmail.toLowerCase().trim()), {
-          email: initialPrincipalEmail.toLowerCase().trim(),
-          name: 'প্রতিষ্ঠান প্রধান (Principal)',
-          role: 'principal',
-          active: true,
-          created_at: serverTimestamp()
-        });
+        for (const mem of initialMembers) {
+          txn.set(doc(firestoreDb, 'institutions', id, 'members', mem.email), {
+            ...mem,
+            created_at: serverTimestamp()
+          });
+        }
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `institutions/${id}`);
@@ -1172,20 +1212,12 @@ export async function createInstitution(
 
   saveLocalInstitutions([...all, newInstitution]);
 
-  // Seed default home sections, menus, service groups, and principal for the new institution locally
+  // Seed default home sections, menus, service groups, and admins for the new institution locally
   saveLocalData(id, 'homeSections', DEMO_HOME_SECTIONS);
   saveLocalData(id, 'menus', DEFAULT_MENU_ITEMS);
   saveLocalData(id, 'serviceGroups', DEMO_SERVICE_GROUPS);
   saveLocalData(id, 'emergencyNumbers', DEMO_EMERGENCY_NUMBERS);
-  saveLocalData(id, 'members', [
-    {
-      email: initialPrincipalEmail.toLowerCase().trim(),
-      name: 'প্রতিষ্ঠান প্রধান (Principal)',
-      role: 'principal',
-      active: true,
-      created_at: new Date().toISOString()
-    }
-  ]);
+  saveLocalData(id, 'members', initialMembers);
 
   return newInstitution;
 }
