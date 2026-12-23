@@ -1354,11 +1354,18 @@ export async function seedDemoDataToFirestore(): Promise<void> {
 
 const PLATFORM_CONFIG_KEY = 'shikkhasetu_platform_config';
 
+export function isSubdomainCapableBaseDomain(domain: string): boolean {
+  const clean = normalizeHost(domain);
+  if (!clean || clean === 'localhost' || clean === '127.0.0.1') return false;
+  if (clean.endsWith('.vercel.app') || clean.endsWith('.run.app') || clean.endsWith('.netlify.app')) {
+    return false;
+  }
+  return clean.includes('.');
+}
+
 export function getDefaultPlatformConfig(): PlatformConfig {
   const host = typeof window !== 'undefined' ? normalizeHost(window.location.hostname) : '';
-  const defaultBase = host && host !== 'localhost' && host !== '127.0.0.1' && !host.endsWith('.run.app')
-    ? host
-    : 'shikkhasetu.bd';
+  const defaultBase = isSubdomainCapableBaseDomain(host) ? host : 'shikkhasetu.bd';
   return {
     base_domain: defaultBase,
     cname_target: 'cname.vercel-dns.com',
@@ -1555,5 +1562,77 @@ export async function saveInstitutionDomains(input: SaveDomainInput): Promise<{
     domain_status: input.status
   };
 }
+
+const RESERVED_SHORT_CODES = new Set(['admin', 'super', 'login', 'api', 'data', 'demo', 'assets', 'static']);
+
+export async function saveInstitutionShortCode(
+  institutionId: string,
+  primarySlug: string,
+  oldShortCode: string | undefined,
+  rawShortCode: string
+): Promise<string> {
+  const cleanCode = normalizeSubdomain(rawShortCode);
+  const cleanOld = oldShortCode ? normalizeSubdomain(oldShortCode) : '';
+  const cleanPrimary = normalizeSubdomain(primarySlug);
+
+  if (cleanCode && RESERVED_SHORT_CODES.has(cleanCode)) {
+    throw new Error(`"${cleanCode}" সংরক্ষিত শব্দ, অন্য একটি শর্ট কোড ব্যবহার করুন (যেমন: 01, 02)।`);
+  }
+
+  // Check local conflicts
+  const allLocal = getLocalInstitutions();
+  if (cleanCode) {
+    const conflict = allLocal.find(i =>
+      i.id !== institutionId &&
+      (normalizeSubdomain(i.slug) === cleanCode || (i.short_code && normalizeSubdomain(i.short_code) === cleanCode))
+    );
+    if (conflict) {
+      throw new Error(`"/${cleanCode}" ইতিমধ্যে "${conflict.name_bn}" প্রতিষ্ঠানে ব্যবহৃত হচ্ছে।`);
+    }
+  }
+
+  if (isFirebaseConfigured && db) {
+    const firestoreDb = db;
+    if (cleanCode && cleanCode !== cleanPrimary) {
+      const existingSnap = await getDoc(doc(firestoreDb, 'slugs', cleanCode));
+      if (existingSnap.exists() && existingSnap.data().institutionId !== institutionId) {
+        throw new Error(`"/${cleanCode}" লিংকটি ইতিমধ্যে অন্য একটি প্রতিষ্ঠানে ব্যবহৃত হচ্ছে।`);
+      }
+      await setDoc(doc(firestoreDb, 'slugs', cleanCode), {
+        institutionId,
+        alias: true
+      });
+    }
+
+    if (cleanOld && cleanOld !== cleanCode && cleanOld !== cleanPrimary) {
+      try {
+        const oldSnap = await getDoc(doc(firestoreDb, 'slugs', cleanOld));
+        if (oldSnap.exists() && oldSnap.data().institutionId === institutionId) {
+          await deleteDoc(doc(firestoreDb, 'slugs', cleanOld));
+        }
+      } catch (err) {
+        console.warn('Could not remove old short code:', err);
+      }
+    }
+
+    await updateDoc(doc(firestoreDb, 'institutions', institutionId), {
+      short_code: cleanCode,
+      updated_at: serverTimestamp()
+    });
+  }
+
+  saveLocalInstitutions(
+    allLocal.map(i => (i.id === institutionId ? { ...i, short_code: cleanCode } : i))
+  );
+  await writeAuditLog(
+    institutionId,
+    'update',
+    'slugs',
+    cleanCode || 'removed',
+    cleanCode ? `সংক্ষিপ্ত পাথ লিংক নির্ধারণ: /${cleanCode}` : 'সংক্ষিপ্ত পাথ লিংক অপসারণ'
+  );
+  return cleanCode;
+}
+
 
 

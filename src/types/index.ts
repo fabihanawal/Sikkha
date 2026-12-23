@@ -66,6 +66,7 @@ export interface Institution {
   status: InstitutionStatus;
   plan: InstitutionPlan;
   subdomain?: string;
+  short_code?: string;
   custom_domain?: string;
   domain_status?: 'pending' | 'active' | 'disabled';
   theme: InstitutionTheme;

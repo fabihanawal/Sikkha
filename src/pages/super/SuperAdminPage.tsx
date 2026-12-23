@@ -14,7 +14,8 @@ import {
   getDefaultPlatformConfig,
   getPlatformConfig,
   savePlatformConfig,
-  saveInstitutionDomains
+  saveInstitutionDomains,
+  isSubdomainCapableBaseDomain
 } from '../../lib/data-service';
 import {
   Institution,
@@ -152,10 +153,11 @@ export const SuperAdminPage: React.FC = () => {
 
   const handleCopyInstLink = async (inst: Institution) => {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const liveUrl = `${origin}/${inst.slug}`;
+    const liveUrl = `${origin}/${inst.short_code || inst.slug}`;
+    const canSub = isSubdomainCapableBaseDomain(platformConfig.base_domain);
     const displayUrl = inst.custom_domain && inst.domain_status === 'active'
       ? `https://${normalizeHost(inst.custom_domain)}`
-      : inst.subdomain && inst.domain_status === 'active'
+      : canSub && inst.subdomain && inst.domain_status === 'active'
         ? `https://${normalizeSubdomain(inst.subdomain)}.${platformConfig.base_domain}`
         : liveUrl;
     try {
@@ -1086,11 +1088,23 @@ export const SuperAdminPage: React.FC = () => {
                   getDistrictNameBn(inst.district, inst.division)
                 ].filter(Boolean).join(', ');
 
+                const canSub = isSubdomainCapableBaseDomain(platformConfig.base_domain);
+                const hostLabel = typeof window !== 'undefined' ? window.location.hostname : '';
+                const pathSlug = inst.short_code || inst.slug;
                 const assignedDomain = inst.custom_domain
                   ? inst.custom_domain
-                  : `${inst.subdomain || inst.slug}.${platformConfig.base_domain}`;
+                  : canSub
+                    ? `${inst.subdomain || inst.slug}.${platformConfig.base_domain}`
+                    : `${hostLabel}/${pathSlug}`;
                 const isCustom = Boolean(inst.custom_domain);
-                const statusBadge = inst.domain_status === 'active'
+                const badgeText = isCustom
+                  ? `Custom · ${inst.domain_status || 'pending'}`
+                  : canSub
+                    ? `Subdomain · ${inst.domain_status || 'pending'}`
+                    : inst.short_code
+                      ? `Short Link · /${inst.short_code}`
+                      : 'Live Path Link';
+                const statusBadge = (!isCustom && !canSub) || inst.domain_status === 'active'
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                   : inst.domain_status === 'disabled'
                     ? 'bg-rose-50 text-rose-700 border-rose-200'
@@ -1123,7 +1137,7 @@ export const SuperAdminPage: React.FC = () => {
                       </div>
                       <div className="flex items-center gap-1.5 mt-1">
                         <span className={`inline-block text-[10px] px-1.5 py-0.2 rounded border font-semibold ${statusBadge}`}>
-                          {isCustom ? 'Custom' : 'Subdomain'} · {inst.domain_status || 'pending'}
+                          {badgeText}
                         </span>
                         <span className="text-[10px] font-mono text-slate-400">/{inst.slug}</span>
                       </div>

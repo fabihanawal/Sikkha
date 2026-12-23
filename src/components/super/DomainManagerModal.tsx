@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Institution, PlatformConfig } from '../../types';
-import { saveInstitutionDomains } from '../../lib/data-service';
+import { saveInstitutionDomains, saveInstitutionShortCode, isSubdomainCapableBaseDomain } from '../../lib/data-service';
 import { normalizeHost, normalizeSubdomain } from '../../lib/tenant';
 import {
   Globe,
@@ -12,7 +12,8 @@ import {
   Share2,
   ChevronDown,
   ChevronUp,
-  AlertCircle
+  AlertCircle,
+  AlertTriangle
 } from 'lucide-react';
 
 interface DomainManagerModalProps {
@@ -30,6 +31,7 @@ export const DomainManagerModal: React.FC<DomainManagerModalProps> = ({
   onSaved,
   showToast
 }) => {
+  const [shortCode, setShortCode] = useState(institution.short_code || '');
   const [subdomain, setSubdomain] = useState(institution.subdomain || institution.slug);
   const [customDomain, setCustomDomain] = useState(institution.custom_domain || '');
   const [status, setStatus] = useState<'pending' | 'active' | 'disabled'>(
@@ -40,14 +42,17 @@ export const DomainManagerModal: React.FC<DomainManagerModalProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showDns, setShowDns] = useState(false);
 
+  const cleanShortCode = normalizeSubdomain(shortCode);
   const cleanSub = normalizeSubdomain(subdomain || institution.slug);
   const cleanCustom = customDomain.trim() ? normalizeHost(customDomain) : '';
   const baseDomain = normalizeHost(platformConfig.base_domain) || 'shikkhasetu.bd';
+  const canUseSubdomains = isSubdomainCapableBaseDomain(baseDomain);
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
 
-  const livePortalUrl = `${origin}/${institution.slug}`;
+  const livePortalUrl = `${origin}/${cleanShortCode || institution.slug}`;
+  const fullSlugUrl = `${origin}/${institution.slug}`;
   const adminUrl = `${origin}/admin/${institution.slug}`;
-  const subdomainUrl = cleanSub ? `https://${cleanSub}.${baseDomain}` : '';
+  const subdomainUrl = cleanSub && canUseSubdomains ? `https://${cleanSub}.${baseDomain}` : '';
   const customDomainUrl = cleanCustom ? `https://${cleanCustom}` : '';
   const primaryShareUrl = cleanCustom && status === 'active'
     ? customDomainUrl
@@ -58,6 +63,7 @@ export const DomainManagerModal: React.FC<DomainManagerModalProps> = ({
   const shareMessage = [
     `${institution.name_bn}-এর ওয়েবসাইট পোর্টাল লিংক:`,
     `পাবলিক ওয়েবসাইট (বর্তমানে সক্রিয়): ${livePortalUrl}`,
+    cleanShortCode && cleanShortCode !== institution.slug ? `বিকল্প পূর্ণ লিংক: ${fullSlugUrl}` : '',
     subdomainUrl ? `সাবডোমেইন ঠিকানা: ${subdomainUrl}` : '',
     customDomainUrl ? `কাস্টম ডোমেইন ঠিকানা: ${customDomainUrl}` : '',
     `অ্যাডমিন প্যানেল: ${adminUrl}`
@@ -93,8 +99,14 @@ export const DomainManagerModal: React.FC<DomainManagerModalProps> = ({
         status,
         baseDomain
       });
-      onSaved(updated);
-      showToast('ডোমেইন ও সাবডোমেইন সফলভাবে সংরক্ষিত হয়েছে', 'success');
+      const savedShortCode = await saveInstitutionShortCode(
+        institution.id,
+        institution.slug,
+        institution.short_code,
+        cleanShortCode
+      );
+      onSaved({ ...updated, short_code: savedShortCode });
+      showToast('সংক্ষিপ্ত লিংক ও ডোমেইন সফলভাবে সংরক্ষিত হয়েছে', 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'ডোমেইন সংরক্ষণে সমস্যা হয়েছে';
       setError(msg);
@@ -121,6 +133,18 @@ export const DomainManagerModal: React.FC<DomainManagerModalProps> = ({
         </button>
       </div>
 
+      {!canUseSubdomains && (
+        <div className="flex items-start gap-2.5 bg-amber-50 border border-amber-300 text-amber-900 rounded-lg p-3 leading-relaxed">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+          <div>
+            <p className="font-bold">সতর্কতা: <code>{baseDomain}</code>-এর অধীনে সাবডোমেইন কাজ করে না</p>
+            <p className="text-[11px] mt-0.5">
+              ফ্রি <code>*.vercel.app</code> ডোমেইনের ওপর দ্বিতীয় স্তরের সাবডোমেইন (যেমন <code>01.sikkha-pink.vercel.app</code>) Vercel সমর্থন করে না, তাই ব্রাউজারে <code>ERR_CONNECTION_CLOSED</code> দেখায়। সাবডোমেইন চালু করতে সুপার অ্যাডমিনের <strong>"বেস ডোমেইন"</strong> সেটিংসে একটি নিজস্ব মূল ডোমেইন (যেমন <code>yourdomain.com</code>) দিন। তার আগ পর্যন্ত নিচের <strong>তাৎক্ষণিক সক্রিয় পোর্টাল লিংক</strong> ব্যবহার করুন।
+            </p>
+          </div>
+        </div>
+      )}
+
       {error && (
         <div className="flex items-start gap-2 bg-rose-50 border border-rose-200 text-rose-800 rounded-lg p-3">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -130,6 +154,28 @@ export const DomainManagerModal: React.FC<DomainManagerModalProps> = ({
 
       {/* Config Form */}
       <form onSubmit={handleSave} className="space-y-4">
+        <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg p-3.5 space-y-1.5">
+          <label className="space-y-1.5 block">
+            <span className="font-bold text-emerald-900 block">
+              সংক্ষিপ্ত আলাদা পাথ লিংক (এখনই সরাসরি কাজ করে — ডোমেইন কেনা ছাড়াই)
+            </span>
+            <div className="flex items-stretch">
+              <span className="inline-flex items-center px-2.5 bg-emerald-100/70 border border-r-0 border-emerald-300 rounded-l-lg text-emerald-900 font-mono text-[11px] whitespace-nowrap">
+                {origin}/
+              </span>
+              <input
+                value={shortCode}
+                onChange={e => setShortCode(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+                placeholder="যেমন: 01 বা 02"
+                className="flex-1 min-w-0 px-3 py-2 bg-white border border-emerald-300 rounded-r-lg font-mono focus:outline-none focus:border-emerald-600"
+              />
+            </div>
+            <p className="text-[11px] text-emerald-800">
+              উদাহরণ: <code>01</code> লিখলে <strong>{origin}/01</strong> লিংকে সরাসরি এই প্রতিষ্ঠানের ওয়েবসাইট খুলবে। মূল লিংক (<code>/{institution.slug}</code>)-ও সচল থাকবে।
+            </p>
+          </label>
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <label className="space-y-1.5 block">
             <span className="font-semibold text-slate-700 block">
@@ -147,7 +193,7 @@ export const DomainManagerModal: React.FC<DomainManagerModalProps> = ({
               </span>
             </div>
             <p className="text-[11px] text-slate-500 font-mono">
-              প্রিভিউ: {subdomainUrl || '—'}
+              {canUseSubdomains ? `প্রিভিউ: ${subdomainUrl || '—'}` : 'নিজস্ব মূল ডোমেইন যুক্ত হলেই সাবডোমেইন সক্রিয় হবে'}
             </p>
           </label>
 
