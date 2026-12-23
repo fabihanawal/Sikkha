@@ -10,7 +10,8 @@ import {
   useGeoUnions
 } from '../../lib/geo';
 import { EDUCATION_BOARDS } from '../../data/education-boards';
-import { Save } from 'lucide-react';
+import { ImageUploadField } from '../../components/admin/ImageUploadField';
+import { Save, UserRound } from 'lucide-react';
 
 export const AdminSettingsPage: React.FC = () => {
   const { institution, refreshInstitution, showToast } = useInstitution();
@@ -20,6 +21,15 @@ export const AdminSettingsPage: React.FC = () => {
   useEffect(() => {
     if (institution) setForm(institution);
   }, [institution]);
+
+  useEffect(() => {
+    if (window.location.hash === '#principal-message') {
+      const el = document.getElementById('principal-message');
+      if (el) {
+        setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
+      }
+    }
+  }, [Boolean(form)]);
 
   const districts = getDistrictsByDivision(form?.division);
   const upazilas = getUpazilasByDistrict(form?.district, form?.division);
@@ -46,6 +56,11 @@ export const AdminSettingsPage: React.FC = () => {
         phone: form.phone || '',
         email: form.email || '',
         logo_url: form.logo_url || '',
+        principal_name: form.principal_name || '',
+        principal_designation: form.principal_designation || '',
+        principal_photo_url: form.principal_photo_url || '',
+        principal_message_bn: form.principal_message_bn || '',
+        principal_message_en: form.principal_message_en || '',
         digit_style: form.digit_style,
         theme: form.theme,
         footer_disclaimer: form.footer_disclaimer || '',
@@ -72,28 +87,103 @@ export const AdminSettingsPage: React.FC = () => {
 
   return (
     <form onSubmit={handleSave} className="space-y-6 max-w-4xl text-xs">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">প্রতিষ্ঠান সেটিংস</h1>
-          <p className="text-slate-500 mt-0.5">প্রোফাইল, থিম রঙ, ভর্তি সময়সীমা ও ফুটার তথ্য হালনাগাদ করুন।</p>
+          <p className="text-slate-500 mt-0.5">প্রোফাইল, লোগো, প্রধান শিক্ষকের বাণী ও ছবি, থিম রঙ এবং ভর্তি তথ্য হালনাগাদ করুন।</p>
         </div>
-        <button type="submit" disabled={saving} className="inline-flex items-center gap-1.5 bg-[#0a5c9e] hover:bg-[#084b81] text-white font-semibold px-4 py-2 rounded-lg">
-          <Save className="w-4 h-4" /> সংরক্ষণ করুন
+        <button type="submit" disabled={saving} className="inline-flex items-center gap-1.5 bg-[#0a5c9e] hover:bg-[#084b81] disabled:bg-slate-400 text-white font-semibold px-4 py-2 rounded-lg shrink-0">
+          <Save className="w-4 h-4" /> {saving ? 'সংরক্ষণ হচ্ছে...' : 'সংরক্ষণ করুন'}
         </button>
+      </div>
+
+      {/* Principal's Message & Photo */}
+      <div id="principal-message" className="bg-white rounded-xl border border-slate-200 p-6 space-y-4 scroll-mt-20">
+        <h2 className="text-sm font-bold text-[#0a5c9e] border-b border-slate-100 pb-2 flex items-center gap-2">
+          <UserRound className="w-4 h-4" />
+          <span>প্রধান শিক্ষকের বাণী ও পরিচিতি</span>
+        </h2>
+
+        <ImageUploadField
+          institutionId={form.id}
+          preset="principal"
+          shape="circle"
+          label="প্রধান শিক্ষকের ছবি"
+          value={form.principal_photo_url || ''}
+          onChange={(url) => setForm({ ...form, principal_photo_url: url })}
+          helperText="পাসপোর্ট বা বর্গাকার (১:১) ছবি সবচেয়ে ভালো দেখাবে। আপলোডের পর সংরক্ষণ করুন।"
+          onSuccess={(msg) => showToast(msg, 'success')}
+          onError={(msg) => showToast(msg, 'error')}
+        />
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <label className="space-y-1 block">
+            <span className="font-medium text-slate-700 block">প্রধান শিক্ষকের নাম</span>
+            <input
+              value={form.principal_name || ''}
+              onChange={e => setForm({ ...form, principal_name: e.target.value })}
+              placeholder="যেমন: মো. আব্দুল করিম"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+            />
+          </label>
+          <label className="space-y-1 block">
+            <span className="font-medium text-slate-700 block">পদবি</span>
+            <input
+              value={form.principal_designation || ''}
+              onChange={e => setForm({ ...form, principal_designation: e.target.value })}
+              placeholder="যেমন: প্রধান শিক্ষক / অধ্যক্ষ"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+            />
+          </label>
+        </div>
+
+        <label className="space-y-1 block">
+          <span className="font-medium text-slate-700 block">প্রধান শিক্ষকের বাণী (বাংলা)</span>
+          <textarea
+            rows={5}
+            value={form.principal_message_bn || ''}
+            onChange={e => setForm({ ...form, principal_message_bn: e.target.value })}
+            placeholder="ওয়েবসাইটের হোম পেজ ও পরিচিতি পেজে প্রদর্শনের জন্য প্রধান শিক্ষকের বাণী লিখুন..."
+            className="w-full px-3 py-2 border border-slate-300 rounded-lg leading-relaxed"
+          />
+        </label>
+
+        <label className="space-y-1 block">
+          <span className="font-medium text-slate-700 block">Principal&apos;s Message (English - ঐচ্ছিক)</span>
+          <textarea
+            rows={3}
+            value={form.principal_message_en || ''}
+            onChange={e => setForm({ ...form, principal_message_en: e.target.value })}
+            placeholder="Optional English message..."
+            className="w-full px-3 py-2 border border-slate-300 rounded-lg leading-relaxed"
+          />
+        </label>
       </div>
 
       {/* Profile */}
       <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
-        <h2 className="text-sm font-bold text-[#0a5c9e] border-b border-slate-100 pb-2">সাধারণ তথ্য</h2>
+        <h2 className="text-sm font-bold text-[#0a5c9e] border-b border-slate-100 pb-2">সাধারণ তথ্য ও লোগো</h2>
+
+        <ImageUploadField
+          institutionId={form.id}
+          preset="logo"
+          shape="square"
+          label="প্রতিষ্ঠানের লোগো"
+          value={form.logo_url || ''}
+          onChange={(url) => setForm({ ...form, logo_url: url })}
+          helperText="স্বচ্ছ ব্যাকগ্রাউন্ডের PNG বা বর্গাকার JPG/WebP লোগো আপলোড করুন।"
+          onSuccess={(msg) => showToast(msg, 'success')}
+          onError={(msg) => showToast(msg, 'error')}
+        />
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <input value={form.name_bn} onChange={e => setForm({ ...form, name_bn: e.target.value })} placeholder="প্রতিষ্ঠানের নাম (বাংলা)" className="px-3 py-2 border border-slate-300 rounded-lg" />
           <input value={form.name_en} onChange={e => setForm({ ...form, name_en: e.target.value })} placeholder="Institution Name (EN)" className="px-3 py-2 border border-slate-300 rounded-lg" />
           <input value={form.eiin || ''} onChange={e => setForm({ ...form, eiin: e.target.value })} placeholder="EIIN" className="px-3 py-2 border border-slate-300 rounded-lg font-mono" />
           <input value={form.mpo_code || ''} onChange={e => setForm({ ...form, mpo_code: e.target.value })} placeholder="MPO Code" className="px-3 py-2 border border-slate-300 rounded-lg font-mono" />
-          <select value={form.board} onChange={e => setForm({ ...form, board: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg">
+          <select value={form.board} onChange={e => setForm({ ...form, board: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg md:col-span-2">
             {EDUCATION_BOARDS.map(b => <option key={b.id} value={b.id}>{b.name_bn}</option>)}
           </select>
-          <input value={form.logo_url || ''} onChange={e => setForm({ ...form, logo_url: e.target.value })} placeholder="লোগো URL" className="px-3 py-2 border border-slate-300 rounded-lg font-mono" />
           <select
             value={form.division}
             onChange={e => setForm({ ...form, division: e.target.value, district: '', upazila: '', union: '' })}

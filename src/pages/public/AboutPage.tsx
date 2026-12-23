@@ -98,17 +98,29 @@ export const AboutPage: React.FC = () => {
       </div>
 
       {/* Principal's Extended Message */}
-      <div className="bg-sky-50/60 rounded-xl p-6 md:p-8 border border-sky-100 space-y-3">
+      <div className="bg-sky-50/60 rounded-xl p-6 md:p-8 border border-sky-100 space-y-4">
         <div className="flex items-center gap-2 text-[#0a5c9e] font-bold text-base border-b border-sky-200 pb-2">
           <Users className="w-5 h-5" />
-          <h3>প্রতিষ্ঠান প্রধানের বক্তব্য</h3>
+          <h3>প্রতিষ্ঠান প্রধানের বাণী ও বক্তব্য</h3>
         </div>
-        <p className="text-xs md:text-sm text-slate-700 leading-relaxed text-justify">
-          {institution.principal_message_bn}
-        </p>
-        <div className="pt-2 text-right">
-          <p className="font-bold text-xs text-slate-900">{institution.principal_name}</p>
-          <p className="text-[11px] text-slate-500">{institution.principal_designation}</p>
+        <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5">
+          <div className="shrink-0 text-center space-y-2">
+            <img
+              src={institution.principal_photo_url || '/demo/avatar-placeholder.svg'}
+              alt={institution.principal_name || 'প্রধান শিক্ষক'}
+              className="w-28 h-28 rounded-full object-cover border-4 border-white shadow-sm mx-auto"
+              loading="lazy"
+              referrerPolicy="no-referrer"
+            />
+            <div>
+              <p className="font-bold text-xs text-slate-900">{institution.principal_name || 'প্রতিষ্ঠান প্রধান'}</p>
+              <p className="text-[11px] text-slate-500">{institution.principal_designation || 'প্রধান শিক্ষক / অধ্যক্ষ'}</p>
+            </div>
+          </div>
+          <p className="text-xs md:text-sm text-slate-700 leading-relaxed text-justify whitespace-pre-line flex-1">
+            {institution.principal_message_bn ||
+              'আমাদের প্রতিষ্ঠানে শিক্ষার্থীদের মেধা ও মননের বিকাশে আমরা সার্বক্ষণিক অঙ্গীকারাবদ্ধ। মানবিক মূল্যবোধ এবং আধুনিক বৈজ্ঞানিক দৃষ্টিভঙ্গি গঠনে আমাদের শিক্ষকমণ্ডলী নিরলস পরিশ্রম করছেন।'}
+          </p>
         </div>
       </div>
     </div>
